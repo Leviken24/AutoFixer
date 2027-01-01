@@ -5,7 +5,7 @@
 
 The original folder is never changed. A change is kept only if the page gets better
 and nothing else gets worse; otherwise it is undone. Nothing is uploaded."""
-import argparse, base64, difflib, html, io, json, mimetypes, os, re, shutil, sys, threading, time
+import argparse, base64, collections, difflib, html, io, json, mimetypes, os, re, shutil, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
@@ -18,11 +18,11 @@ for spot in filter(None, [os.environ.get("SITECHECK"), HERE / "SiteCheck", HERE.
 else:
     sys.exit("SiteCheck was not found. Put its folder beside this one, or set SITECHECK to its path.")
 import app, checks, countries, fixes, scanner, store   # from SiteCheck
-import patches
+import patches, react
 
 MOST, BIG, WIDE = 40, 300_000, 1920   # pages tried, bytes that make a picture heavy, widest picture kept
 SKIP = {".git", "node_modules", "__pycache__", ".svn", ".idea", ".vscode"}
-TEMPLATES = {".php", ".liquid", ".twig", ".jsp", ".aspx", ".erb", ".vue", ".jsx", ".tsx"}
+TEMPLATES = {".php", ".liquid", ".twig", ".jsp", ".aspx", ".erb", ".vue", ".svelte", ".astro"}
 LIVE = {"https": "Secure connection", "mixed": "Files loaded without security", "headers": "Browser protections", "spf": "Email sender list", "dmarc": "Fake email protection"}
 NAMES = {"trackers": "Trackers wait for consent", "form": "Privacy note beside forms", "mobile": "Phone setup", "google": "Title and description for Google",
          "labels": "Labels on form boxes", "alt": "Picture descriptions", "weight": "Lighter pictures"}
@@ -50,6 +50,16 @@ def listing(folder):
     return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file())
 
 
+def listing_own(folder):
+    """The same list without packages, hidden tool folders and built files."""
+    out = []
+    for root, dirs, files in os.walk(folder):
+        r = Path(root)
+        dirs[:] = sorted(d for d in dirs if d not in SKIP | {".next", "coverage"} and not (r == folder and d in react.BUILT and (r / d / "index.html").is_file()))
+        out += [(r / f).relative_to(folder).as_posix() for f in files]
+    return sorted(out)
+
+
 def load(path):
     raw = path.read_bytes()
     for enc in ("utf-8", "cp1252", "latin-1"):
@@ -59,17 +69,21 @@ def load(path):
             pass
 
 
-def serve(folder):
-    """Show a folder to the browser on this computer only."""
+def serve(folder, prefix="", spa=False):
+    """Show a folder to the browser on this computer only. With spa, page addresses all open index.html."""
     root = folder.resolve()
 
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
-            p = (root / unquote(urlparse(self.path).path).lstrip("/")).resolve()
+            path = unquote(urlparse(self.path).path)
+            path = path[len(prefix):] if path.startswith(prefix + "/") else "/" if path == prefix else path
+            p = (root / path.lstrip("/")).resolve()
             if p.is_dir():
                 p = next((p / n for n in ("index.html", "index.htm") if (p / n).is_file()), p)
             if not p.is_file() and p.with_name(p.name + ".html").is_file():
                 p = p.with_name(p.name + ".html")
+            if spa and not p.is_file() and not p.suffix and p.is_relative_to(root):
+                p = root / "index.html"
             ok = p.is_file() and p.is_relative_to(root) and p != root / "robots.txt"
             body = p.read_bytes() if ok else b"Not found"
             self.send_response(200 if ok else 404)
@@ -87,7 +101,7 @@ def serve(folder):
     s = ThreadingHTTPServer(("127.0.0.1", 0), H)
     s.daemon_threads = True
     threading.Thread(target=s.serve_forever, daemon=True).start()
-    return s, f"http://127.0.0.1:{s.server_address[1]}"
+    return s, f"http://127.0.0.1:{s.server_address[1]}{prefix}"
 
 
 # ---- looking at pages
@@ -160,7 +174,7 @@ def consent_works(browser, base, page):
 
 def worse(key, old, new):
     """Why a change must be undone, or ''."""
-    if new["bad"][key] >= old["bad"][key] if key != "weight" else False:
+    if key != "weight" and old["bad"][key] and new["bad"][key] >= old["bad"][key]:
         return "it did not solve the problem"
     for k, n in new["bad"].items():
         if n > old["bad"][k]:
@@ -168,8 +182,9 @@ def worse(key, old, new):
     fresh = [e for e in new["errors"] if e not in old["errors"]]
     if fresh:
         return "it caused a page error: " + fresh[0]
-    have = set(new["text"])
-    gone = [t for t in old["text"] if t not in have]
+    count = lambda ts: collections.Counter(" ".join(ts).split())   # by word, because a new note can split a line in two
+    lost = count(old["text"]) - count(new["text"])
+    gone = [t for t in old["text"] if lost.keys() & set(t.split())]
     if gone:
         return f'words went missing from the page: "{gone[0][:60]}"'
     if key == "weight" and old["boxes"] != new["boxes"]:
@@ -284,18 +299,16 @@ def improve(browser, site, pages, details, say=print):
     return done, ctx
 
 
-def sitecheck(browser, folder, start, country):
-    """SiteCheck's own result for the files, without the parts only the live site can show."""
-    srv, base = serve(folder)
-    real = scanner.email_security, scanner.mail_provider
-    scanner.email_security, scanner.mail_provider = (lambda *a: ("unknown", "unknown")), (lambda *a: "unknown")
+def sitecheck(browser, base, start, country):
+    """SiteCheck's own result for a copy on this computer, without the parts only the live site can show."""
+    real = scanner.email_security, scanner.mail_provider, scanner.robots
+    scanner.email_security, scanner.mail_provider, scanner.robots = (lambda *a: ("unknown", "unknown")), (lambda *a: "unknown"), (lambda *a: None)
     try:
         r = scanner.scan_site(browser, {"url": f"{base}/{quote(start)}"}, "not-given", 2, app.extra)
     finally:
-        scanner.email_security, scanner.mail_provider = real
-        srv.shutdown()
+        scanner.email_security, scanner.mail_provider, scanner.robots = real
     if r["status"] != "ok":
-        raise Stop(f"SiteCheck could not read {start}: {r['status']}")
+        raise Stop(f"SiteCheck could not read {start or 'the homepage'}: {r['status']}")
     cs = [c for c in checks.checks(r, country) if c["key"] not in LIVE]
     return r, cs, checks.score(cs)
 
@@ -307,11 +320,12 @@ def patch(old, new):
     out = []
     for f in listing(new):
         a, b = old / f, new / f
-        if not a.is_file() or a.read_bytes() == b.read_bytes() or b"\0" in b.read_bytes():
+        made = not a.is_file()
+        if b"\0" in b.read_bytes() or not made and a.read_bytes() == b.read_bytes():
             continue
-        enc = load(a)[1]
-        x, y = (re.findall(r"[^\n]*\n|[^\n]+$", p.read_bytes().decode(enc)) for p in (a, b))
-        for line in difflib.unified_diff(x, y, "a/" + f, "b/" + f):
+        enc = load(b if made else a)[1]
+        x, y = ([] if made and p is a else re.findall(r"[^\n]*\n|[^\n]+$", p.read_bytes().decode(enc)) for p in (a, b))
+        for line in difflib.unified_diff(x, y, "/dev/null" if made else "a/" + f, "b/" + f):
             out.append((line if line.endswith("\n") else line + "\n\\ No newline at end of file\n").encode(enc))
     return b"".join(out)
 
@@ -356,6 +370,8 @@ def report(name, old, new, done, todo, live):
                 how = "<br>".join(f"{E(f)}: {a / 1e6:.1f} MB to {b / 1e6:.1f} MB" for f, a, b in d["kept"])
             else:
                 how = "<br>".join(f"{E(p)}: {a} problem{'' if a == 1 else 's'} to {b}" for p, a, b in d["kept"])
+            if d.get("files"):
+                how += f"<br><span class=mute>Changed: {E(', '.join(d['files']))}</span>"
             rows += f"<tr><td>{NAMES[d['key']]}<td>{how}"
     back = "".join(f"<tr><td>{NAMES[d['key']]}<td>{E(p)}<td>{E(w[:1].upper() + w[1:])}" for d in done for p, w in d["undone"])
     words = "".join(f"<tr><td>{E(p)}<td>{E(t)}" for d in done if d["key"] == "google" for p, t in d["notes"])
@@ -375,6 +391,25 @@ def report(name, old, new, done, todo, live):
 <p class=mute>This is a technical check, not legal advice or a certificate. Look over every changed page before you upload it.</p>""")
 
 
+def html_site(q, src, out, pages, details, country, say):
+    """Plain HTML pages: (SiteCheck before, SiteCheck after, what was done, questions for the owner, notes)."""
+    site = out / "site"
+    copy(src, site)
+
+    def whole(folder):
+        srv, base = serve(folder)
+        try:
+            return sitecheck(q, base, pages[0], country)
+        finally:
+            srv.shutdown()
+    say(f"Checking {len(pages)} page(s) as they are now...")
+    old = whole(src)
+    say("Trying each fix on a copy...")
+    done, ctx = improve(q, site, pages, details, say)
+    say("Checking the fixed copy...")
+    return old, whole(site), done, ctx, []
+
+
 def fix(folder, out=None, url="", say=print):
     from playwright.sync_api import sync_playwright
     src = Path(folder).expanduser().resolve()
@@ -389,9 +424,12 @@ def fix(folder, out=None, url="", say=print):
     found = [f for f in listing(src) if f.lower().endswith((".html", ".htm")) and not SKIP & set(Path(f).parts)]
     start = next((f for f in found if f.lower() in ("index.html", "index.htm")), None)
     kinds = sorted({Path(f).suffix for f in listing(src) if Path(f).suffix in TEMPLATES and not SKIP & set(Path(f).parts)})
-    if not start:
+    kind = react.kind(src)
+    if kind:
+        react.ready(sys.modules[__name__], src, kind, say)
+    elif not start:
         raise Stop("No index.html was found in the top of that folder." + (f" It holds {', '.join(kinds)} files, which Auto-Fixer cannot change yet." if kinds else ""))
-    pages = [start] + [p for p in found if p != start][:MOST - 1]
+    pages = [] if kind else [start] + [p for p in found if p != start][:MOST - 1]
     say("Reading the live report..." if url else "No live address given, so only the files are checked.")
     live = live_report(url) if url else None
     country = live["country"] if live else "IN"
@@ -406,20 +444,16 @@ def fix(folder, out=None, url="", say=print):
     if site.exists():
         shutil.rmtree(site)   # only ever Auto-Fixer's own earlier copy
     mine.write_text("{}", "utf-8")
-    copy(src, site)
     with sync_playwright() as p:
         b = app.launch(p)
         try:
             q = Quiet(b)
-            say(f"Checking {len(pages)} page(s) as they are now...")
-            old = sitecheck(q, src, start, country)
-            say("Trying each fix on a copy...")
-            done, ctx = improve(q, site, pages, details, say)
-            say("Checking the fixed copy...")
-            new = sitecheck(q, site, start, country)
+            if kind:
+                old, new, done, ctx, todo = react.site(sys.modules[__name__], q, src, out, kind, details, country, say)
+            else:
+                old, new, done, ctx, todo = html_site(q, src, out, pages, details, country, say)
         finally:
             b.close()
-    todo = []
     pics = details.get("pictures", {})
     if ctx["ask_pictures"]:
         todo.append(f"Describe {len(ctx['ask_pictures'])} picture(s) in details.json, or write \"decoration\" for ones that add no meaning. Then run this again.")
@@ -429,16 +463,16 @@ def fix(folder, out=None, url="", say=print):
     if bad & {"policy", "policy_points"}:
         (out / "privacy-draft.txt").write_text(fixes.policy(new[0], details.get("business") or src.name, country), "utf-8")
         todo.append("Complete privacy-draft.txt with the owner and have a lawyer review it. Auto-Fixer never publishes a privacy policy by itself.")
-    if len(found) > MOST:
+    if not kind and len(found) > MOST:
         todo.append(f"Only the first {MOST} pages were fixed. {len(found) - MOST} more were left as they were.")
     if kinds:
-        todo.append(f"Files ending in {', '.join(kinds)} were left as they were. Auto-Fixer changes plain HTML pages only.")
+        todo.append(f"Files ending in {', '.join(kinds)} were left as they were. Auto-Fixer changes plain HTML pages and React code only.")
     ask.write_text(json.dumps({**details, "business": details.get("business", ""), "form_purpose": details.get("form_purpose", ""),
                                "pictures": {**{s: "" for s in sorted(ctx["ask_pictures"])}, **pics}}, indent=2, ensure_ascii=False), "utf-8")
     (out / "changes.patch").write_bytes(patch(src, site))
     name = details.get("business") or (urlparse(live["url"]).hostname if live else src.name)
     (out / "report.html").write_text(report(name, old, new, done, todo, live), "utf-8")
-    result = dict(name=name, before=old[2], after=new[2], done=done, todo=todo, live=live)
+    result = dict(name=name, kind=kind or "html", before=old[2], after=new[2], done=done, todo=todo, live=live)
     mine.write_text(json.dumps(result, indent=1), "utf-8")
     say(f"Score {old[2]} -> {new[2]}. Open {out / 'report.html'}")
     return result

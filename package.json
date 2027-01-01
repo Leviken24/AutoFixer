@@ -1,0 +1,7 @@
+{
+  "name": "auto-fixer",
+  "private": true,
+  "description": "Reads React source files for Auto-Fixer",
+  "license": "UNLICENSED",
+  "dependencies": { "@babel/parser": "8.1.9" }
+}

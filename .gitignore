@@ -1,3 +1,4 @@
 env/
 *-fixed/
 __pycache__/
+node_modules/

@@ -105,18 +105,24 @@ def mobile(text, c):
     return edit(text, [in_head(m, '<meta name="viewport" content="width=device-width, initial-scale=1">')]), []
 
 
+def page_words(m, c):
+    """A title and a description made only from words already on the page."""
+    title = clip(next((h["text"] for h in m.all("h1", "h2") if h["text"].strip()), "") or c["details"].get("business", ""), 60)
+    return title, clip(next((p["text"] for p in m.all("p") if len(p["text"].strip()) >= 40), ""), 155)
+
+
 def google(text, c):
-    """Title and description, using only words already on the page."""
     m, out, notes = Map(text), [], []
-    heads, title = m.all("h1", "h2"), next((t for t in m.all("title") if "svg" not in t["up"]), None)
+    first, more = c.get("words") or page_words(m, c)
+    title = next((t for t in m.all("title") if "svg" not in t["up"]), None)
     if not title or not title["text"].strip():
-        words = clip(next((h["text"] for h in heads if h["text"].strip()), "") or c["details"].get("business", ""), 60)
+        words = first
         if words:
             out.append((title["b"], title["end"], E(words)) if title and title["end"] is not None else in_head(m, f"<title>{E(words)}</title>"))
             notes.append(f'Title: "{words}"')
     desc = next((t for t in m.all("meta") if t["attrs"].get("name", "").lower() == "description"), None)
     if not desc or not desc["attrs"].get("content", "").strip():
-        words = clip(next((p["text"] for p in m.all("p") if len(p["text"].strip()) >= 40), ""), 155)
+        words = more
         if words:
             out.append(attr(desc, "content", words) if desc else in_head(m, f'<meta name="description" content="{E(words)}">'))
             notes.append(f'Description: "{words}"')
@@ -172,8 +178,12 @@ def form(text, c):
     return edit(text, out), []
 
 
+TOLD = """<script>document.getElementById('pc-box').addEventListener('click',function(e){if(e.target.getAttribute('data-pc')==='yes')window.dispatchEvent(new Event('privacy-yes'))})</script>"""
+
+
 def trackers(text, c):
-    """Hold known trackers until the visitor accepts, and add the banner from SiteCheck."""
+    """Hold known trackers until the visitor accepts, and add the banner from SiteCheck.
+    c["also"] names trackers that React code starts; that code waits for the banner's privacy-yes event."""
     m, out, hold, names = Map(text), [], [], set()
     hosts = c["trackers"]
     who = lambda s: {n for d, n in hosts.items() if re.search(r"(?<![\w-])" + re.escape(d) + r"(?![\w-]|\.\w)", s)}
@@ -191,7 +201,8 @@ def trackers(text, c):
             stop = re.compile(r"</noscript\s*>", re.I).match(text, t["end"])
             if stop:
                 out.append((t["a"], stop.end(), ""))
-    if not hold:
+    names |= set(c.get("also", ()))
+    if not hold and not c.get("also"):
         return text, []
     for i, t in enumerate(hold):
         a, b, raw = attr(t, "type", "text/plain")
@@ -205,6 +216,8 @@ def trackers(text, c):
     link = '<a href="/privacy-policy">Privacy policy</a>'
     assert link in banner, "SiteCheck's banner has changed; update patches.trackers"
     banner = banner.replace(" " + link, f' <a href="{E(c["policy"])}">Privacy policy</a>' if c["policy"] else "").replace("\n", nl(text))
+    if c.get("also"):
+        banner += nl(text) + TOLD
     body = m.first("body")
     spot = body["end"] if body and body["end"] is not None else len(text)
     out.append((spot, spot, banner + nl(text)))
