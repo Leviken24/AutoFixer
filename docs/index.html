@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Auto-Fixer website repair</title>
+<meta name="claude:search" content="The website of Auto-Fixer, a tool that repairs small business websites and tests every repair in a real browser. Visitors press a button to watch a made-up clothing shop get repaired on a phone, see measured results, and try changes that get kept or undone. A product site with a live before and after demo.">
+<meta name="description" content="Auto-Fixer repairs small business websites and tests every repair in a real browser. Watch it fix a shop, and see the measured results.">
+<meta property="og:title" content="Auto-Fixer repairs websites and proves it worked"><meta property="og:description" content="Watch it fix a shop, and see the measured results."><meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%231d2bd8'/%3E%3Cpath d='M8 17l5 5L24 10' fill='none' stroke='%23fff' stroke-width='4'/%3E%3C/svg%3E">
+<style>
+@font-face{font-family:Spectral;src:url(a/spectral.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:Inter;src:url(a/inter.woff2) format("woff2");font-weight:100 900;font-display:swap}
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0d0e18);--ink:light-dark(#14110f,#f1f1f6);--soft:light-dark(#eceef3,#1a1c2b);--dim:light-dark(#555a66,#aeb2c4);--line:light-dark(#c9ccd6,#3a3d52);--blue:light-dark(#1d2bd8,#9aa4ff);--bad:light-dark(#b3261e,#ff9d94)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(44px,7vw,96px) max(5vw,18px)}.in{max-width:1200px;margin:auto}
+h1,h2,.big{font-family:Spectral,Georgia,serif;font-weight:500;line-height:1.08;margin:0;text-wrap:balance}h1{font-size:clamp(36px,4.6vw,58px)}h2{font-size:clamp(29px,3.4vw,42px)}h3{font-size:18px;margin:0 0 4px}
+p{margin:0;max-width:62ch}img{max-width:100%;height:auto;display:block}a{color:var(--blue);text-underline-offset:3px}
+button,.go{font:600 17px/1.2 Inter,system-ui,sans-serif;min-height:48px;padding:12px 24px;border:1px solid var(--ink);background:none;color:inherit;cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}
+[hidden]{display:none!important}:focus-visible{outline:3px solid var(--blue);outline-offset:3px}.blue :focus-visible{outline-color:#fff}
+nav{display:flex;flex-wrap:wrap;gap:4px 28px;align-items:center;max-width:1200px;margin:auto}nav b{font:500 25px/1.2 Spectral,Georgia,serif;margin-right:auto}nav a{color:#fff;min-height:44px;display:flex;align-items:center}
+.blue{background:#1d2bd8;color:#fff}.hero{padding:16px max(5vw,18px) 0}
+.stage{max-width:1200px;margin:auto;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:24px clamp(28px,5vw,80px);padding-top:clamp(24px,4vw,56px);align-items:start}
+.right{grid-column:2;grid-row:1/3}#list{grid-column:1}.stage{grid-template-rows:auto 1fr}.lead{font-size:19px;margin:20px 0 26px;max-width:34em}.acts{display:flex;flex-wrap:wrap;gap:12px}.blue button{border-color:#fff}.blue .main{background:#fff;color:#1d2bd8}
+#list{list-style:none;margin:4px 0 40px;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px;font-size:15px}
+#list li{display:flex;gap:10px;align-items:center;padding:7px 0;border-top:1px solid #ffffff4d}#list i{flex:none;width:18px;height:18px;border:2px solid #fff;border-radius:50%;position:relative}
+#list .ok i{background:#fff}#list .ok i::after{content:"";position:absolute;left:4.5px;top:1px;width:4px;height:8px;border:solid #1d2bd8;border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}#list .run{font-weight:650}
+.right{display:flex;flex-direction:column;align-items:center}.phone{width:min(330px,100%);height:590px;border:10px solid #0c0d14;border-bottom:0;border-radius:40px 40px 0 0;overflow:hidden;position:relative;background:#fff;box-shadow:-18px 0 0 #1622ab}
+iframe{border:0;position:absolute;left:0;top:0;transform-origin:0 0;background:#fff}
+.meter{width:min(330px,100%);display:flex;justify-content:space-between;align-items:end;gap:14px;padding-bottom:14px}.meter .big{font-size:62px;line-height:.9}.meter span{font-size:14px;display:block;line-height:1.35}#say{text-align:right;max-width:15em}
+.rows{margin-top:36px;display:grid;gap:30px}.row{display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:6px 32px;align-items:center}.row b{font-weight:600}.row small{display:block;font-size:14px;color:var(--dim)}
+.bar{display:flex;align-items:center;gap:12px;font-size:15px;color:var(--dim);margin:5px 0}.bar div{height:18px;background:var(--line);flex:none}.bar.new{color:var(--ink);font-weight:650;font-size:19px}.bar.new div{background:var(--blue);height:26px}.bar .wrap{flex:1;background:none;height:auto;display:flex;align-items:center;gap:12px}
+.soft{background:var(--soft)}.note{margin-top:28px;font-size:15px;color:var(--dim)}.sub{margin-top:14px}
+.try{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:28px clamp(28px,5vw,72px);margin-top:34px;align-items:start}.picks{display:grid;gap:10px}.picks button{display:block;text-align:left;font-weight:500;line-height:1.4;padding:16px 20px}.picks button b{display:block}.picks [aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.test{background:var(--bg);padding:10px 24px 24px}.test ol{list-style:none;margin:0;padding:0}.test li{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--line)}.test li span:last-child{font-weight:650;color:var(--blue);flex:none}.test li.no span:last-child{color:var(--bad)}.test li.no{font-weight:600}.test li.off,.test li.off span:last-child{color:var(--dim);font-weight:400}
+#end{font-size:34px;margin-top:22px}#why{margin-top:6px}
+.fixes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px 44px;margin-top:36px}.fixes div{border-top:2px solid var(--ink);padding-top:12px}.fixes p{font-size:16px;color:var(--dim)}
+.cust{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:34px clamp(28px,5vw,80px);margin-top:36px}.cust .big{font-size:25px;margin-bottom:8px;line-height:1.2}
+.shot{margin-top:36px;border:1px solid var(--line)}.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:36px clamp(28px,5vw,80px)}.two ul{margin:18px 0 0;padding-left:1.1em}.two li{margin:8px 0}
+.last{display:grid;grid-template-columns:minmax(0,1.3fr) auto;gap:24px;align-items:end}footer{font-size:15px;padding:24px max(5vw,18px)}footer div{max-width:1200px;margin:auto;display:flex;flex-wrap:wrap;gap:6px 28px}footer a{min-height:44px;display:flex;align-items:center}footer span{margin-right:auto;align-self:center}
+@media(max-width:860px){.stage,.try,.two,.last{grid-template-columns:minmax(0,1fr)}.fixes{grid-template-columns:repeat(2,minmax(0,1fr))}.phone{height:500px}.right,#list{grid-column:1;grid-row:auto}#list{order:2}.phone{border-bottom:10px solid #0c0d14;border-radius:40px}.stage{grid-template-rows:none}}
+@media(max-width:560px){.fixes,.cust,.row{grid-template-columns:minmax(0,1fr)}#list{gap:0 16px;font-size:14px}nav a{font-size:15px}nav b{flex-basis:100%}nav{gap:0 20px}.test{padding:6px 16px 20px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style></head><body>
+<header class="blue hero"><nav aria-label="Main"><b>Auto-Fixer</b><a href="#results">Results</a><a href="#proof">How it is tested</a><a href="report.html">Sample report</a></nav>
+<div class="stage"><div><h1>Auto-Fixer repairs websites and proves it worked</h1>
+<p class="lead">It finds what is wrong with a small business website, repairs a copy of it, and opens every page again to check that nothing broke. Press the button to replay a real run on this shop.</p>
+<div class="acts"><button class="main" id="fix">Fix this shop</button><button id="flip" hidden>Show before</button></div></div>
+<ol id="list" aria-label="Repairs"></ol>
+<div class="right"><div class="meter"><div><span>Health score</span><span class="big" id="score">7</span></div><span id="say" role="status">Opening the shop…</span></div>
+<div class="phone" id="phone"><iframe id="shop" title="Sample shop, before repair" src="shop/before/index.html"></iframe></div></div></div></header>
+<main>
+<section class="band" id="results"><div class="in"><h2>The same shop, measured before and after</h2><p class="sub">The score comes from SiteCheck, which marks a website out of 100. Speed was measured on an emulated slow phone.</p>
+<div class="rows" id="rows"></div><p class="note">The shop is made up, with problems put in on purpose, and it is the same one you see above. Every website starts from a different place, so results will differ.</p></div></section>
+<section class="band soft" id="proof"><div class="in"><h2>A repair stays only if it passes every test</h2><p class="sub">Pick a change and see what happens to it. All three come from Auto-Fixer's own test websites.</p>
+<div class="try"><div class="picks" id="picks" role="group" aria-label="Changes to try"></div><div class="test"><ol id="tests"></ol><div class="big" id="end" role="status"></div><p id="why"></p></div></div></div></section>
+<section class="band"><div class="in"><h2>What it repairs</h2><div class="fixes" id="fixes"></div></div></section>
+<section class="band soft"><div class="in"><h2>It also uses the website like a customer would</h2><div class="cust">
+<div><p class="big">It fills in the contact form and presses Send.</p><p>Some forms say “message sent” and send nothing. The owner never knows that customers wrote. Real inboxes are never reached during the test.</p></div>
+<div><p class="big">It scrolls through the whole page.</p><p>Words that are meant to fade in sometimes never do. Auto-Fixer lists any text that a visitor cannot see.</p></div>
+<div><p class="big">It presses Accept and Reject.</p><p>If a visitor says no to tracking, tracking has to stay off, even after the page is opened again.</p></div>
+<div><p class="big">It loads the page on a slow phone.</p><p>Each homepage is timed three times before the repairs and three times after, and the middle result counts.</p></div></div></div></section>
+<section class="band"><div class="in"><h2>Everything in one place, on your own computer</h2><p class="sub">The Studio shows each repair, the code it changed, and the pages before and after. Website files are not uploaded anywhere.</p>
+<img class="shot" src="a/studio.webp" width="2040" height="1350" loading="lazy" alt="The Auto-Fixer Studio showing the sample shop: score 7 to 79, 15 to 0 accessibility problems, 11.6 to 2.7 seconds, 2.25 to 0.48 megabytes, and a before and after slider over the homepage."></div></section>
+<section class="band soft"><div class="in two"><div><h2>What it works on</h2><ul><li>Plain HTML websites</li><li>React websites made with Vite, Create React App or Next.js</li></ul><p class="sub">WordPress, Shopify and PHP websites are not supported yet.</p></div>
+<div><h2>What it will not do</h2><ul><li>Make up facts. The owner describes the pictures and says how form details are used.</li><li>Publish a privacy policy. It writes a draft for a lawyer to review.</li><li>Promise legal compliance. A program can test only some of the rules.</li></ul></div></div></section>
+<section class="band blue"><div class="in last"><div><h2>See what a client receives</h2><p class="sub">A full report with before and after pictures, every repair, and how each one was tested.</p></div><a class="go main" href="report.html">Open the sample report</a></div></section>
+</main>
+<footer><div><span>Auto-Fixer</span><a href="https://github.com/Leviken24/AutoFixer">Code on GitHub</a><a href="https://github.com/Leviken24/SiteCheck">SiteCheck</a></div></footer>
+<script>{
+const $=i=>document.getElementById(i),calm=matchMedia("(prefers-reduced-motion:reduce)").matches,wait=ms=>new Promise(r=>setTimeout(r,calm?0:ms));
+const F=[["Phone layout","On a phone, the page was a tiny copy of the computer version.",2],["Lighter pictures","Same pictures at the same size, in much smaller files.",3],["Text that is easy to read","Pale text gets just dark enough to read.",5],["Tracking waits for a yes","Trackers start only after the visitor accepts.",2],["Words for Google","Search results show a proper title and description.",3],["Preview when shared","Links sent on WhatsApp show a title and description.",2],["Names on form boxes","Screen readers can say what to type in each box.",6],["Names on icon buttons","An icon alone says nothing to a blind customer.",4],["Picture descriptions","Written by the owner, for people who cannot see the picture.",3],["Steady pages","The page keeps its place while pictures load.",3],["A note beside forms","People see how their details will be used.",2],["Language of the page","Screen readers pronounce the words correctly.",2]];
+const R=[["Health score","SiteCheck, out of 100",7,79,100,""],["Main content appears","Slow phone",11.6,2.7,11.6," s"],["Homepage download","",2.25,.48,2.25," MB"],["Accessibility problems","Found by axe-core",15,0,15,""]];
+const T=["The problem got smaller","No other check got worse","No new errors on the page","No words went missing","The page still fits a phone"];
+const C=[["Make pale prices darker","On the shop above",-1,"Kept","The colour moved only as far as needed to be easy to read."],["Name a form box","On a page whose own script is fragile",2,"Undone","The page's script stopped with an error, so the page was put back as it was."],["Turn on the phone layout","On a page with a very wide table",4,"Undone","The table is wider than a phone screen. A person has to change its layout first."]];
+$("list").innerHTML=F.map(f=>`<li><i></i>${f[0]}</li>`).join("");
+$("fixes").innerHTML=F.map(f=>`<div><h3>${f[0]}</h3><p>${f[1]}</p></div>`).join("");
+$("rows").innerHTML=R.map(([n,s,a,b,m,u])=>`<div class="row"><div><b>${n}</b><small>${s}</small></div><div>${[[a,"","Before"],[b,"new","After"]].map(([v,c,w])=>`<div class="bar ${c}"><span class="wrap"><div style="width:${Math.max(v/m*68,.6)}%"></div><span>${w} ${v}${u}</span></span></div>`).join("")}</div></div>`).join("");
+$("picks").innerHTML=C.map((c,i)=>`<button id="c${i}"><b>${c[0]}</b>${c[1]}</button>`).join("");
+const pick=i=>{const c=C[i];C.forEach((_,j)=>$("c"+j).setAttribute("aria-pressed",j===i));$("tests").innerHTML=T.map((t,j)=>{const r=j===c[2]?"Failed":c[2]>-1&&j>c[2]?"Not run":j===4?"Not needed":"Passed";return`<li class="${r==="Failed"?"no":r==="Passed"?"":"off"}"><span>${t}</span><span>${r}</span></li>`}).join("");$("end").textContent=c[3];$("why").textContent=c[4]};
+C.forEach((_,i)=>$("c"+i).addEventListener("click",()=>pick(i)));pick(1);
+let v="before",busy=false;const li=[...$("list").children];
+const fit=()=>{const p=$("phone"),w=p.clientWidth,h=p.clientHeight,iw=v==="before"?980:390,k=w/iw;Object.assign($("shop").style,{width:iw+"px",height:h/k+"px",transform:`scale(${k})`})};
+const show=x=>{v=x;$("shop").src=`shop/${v}/index.html`;$("shop").title=`Sample shop, ${v} repair`;$("score").textContent=v==="before"?7:79;$("flip").textContent=v==="before"?"Show after":"Show before";li.forEach(l=>l.className=v==="before"?"":"ok");fit()};
+$("fix").addEventListener("click",async()=>{if(busy)return;busy=true;$("flip").hidden=true;show("before");if(innerWidth<861)document.querySelector(".meter").scrollIntoView({block:"start",behavior:calm?"auto":"smooth"});$("fix").textContent="Fixing and testing…";
+for(const[i,l]of li.entries()){l.className="run";$("say").textContent=`${F[i][0]}: ${F[i][2]} repaired`;await wait(430);l.className="ok"}
+show("after");$("fix").textContent="Watch again";$("flip").hidden=false;busy=false});
+$("flip").addEventListener("click",()=>show(v==="before"?"after":"before"));
+addEventListener("message",e=>{if(busy||e.source!==$("shop").contentWindow||typeof e.data?.on!=="boolean")return;
+$("say").textContent=e.data.on?(v==="before"?"Tracking started without asking you.":"Tracking started, because you pressed Accept."):e.data.said==="no"?"Tracking stays off, because you pressed Reject.":"Tracking waits for your choice."});
+const ro=new ResizeObserver(fit);ro.observe($("phone"));fit();
+}</script></body></html>
