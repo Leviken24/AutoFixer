@@ -158,6 +158,78 @@ def alt(text, c):
     return edit(text, out), []
 
 
+LINKS = [(r"wa\.me|whatsapp", "WhatsApp"), (r"instagram\.com", "Instagram"), (r"facebook\.com|fb\.com", "Facebook"), (r"youtube\.com|youtu\.be", "YouTube"), (r"linkedin\.com", "LinkedIn"),
+         (r"//(www\.)?(x|twitter)\.com", "X (Twitter)"), (r"t\.me/|telegram", "Telegram"), (r"pinterest\.", "Pinterest"), (r"maps\.app|google\.[a-z.]+/maps|goo\.gl/maps", "Find us on Google Maps"),
+         (r"^tel:", "Call us"), (r"^mailto:", "Email us"), (r"^(/|\./|(\./|/)?index\.html?)$", "Home")]
+HINTS = [(r"whatsapp", "WhatsApp"), (r"hamburger|menu|nav-?toggle|toggler", "Menu"), (r"close|dismiss", "Close"), (r"search", "Search"), (r"cart|basket", "Cart"), (r"prev", "Previous"), (r"next", "Next"),
+         (r"play", "Play"), (r"wish|heart", "Wishlist"), (r"phone|call", "Call us"), (r"mail|envelope", "Email us")]
+
+
+def call_it(href, hint):
+    """A name for a link or button that only shows an icon, or '' when it is not clear."""
+    return next((w for rx, w in LINKS if href and re.search(rx, href, re.I)), "") or next((w for rx, w in HINTS if re.search(rx, hint, re.I)), "")
+
+
+def names(text, c):
+    m, out, notes = Map(text), [], []
+    for t in m.all("a", "button"):
+        a = t["attrs"]
+        if t["end"] is None or t["text"].strip() or any(a.get(k, "").strip() for k in ("aria-label", "aria-labelledby", "title")) or (t["tag"] == "a" and "href" not in a):
+            continue
+        inside = [x for x in m.tags if t["a"] < x["a"] < t["end"]]
+        if any(x["attrs"].get("alt", "").strip() or x["attrs"].get("aria-label", "").strip() for x in inside):
+            continue
+        words = call_it(a.get("href", ""), " ".join([a.get("class", ""), a.get("id", "")] + [x["attrs"].get("class", "") for x in inside]))
+        if words:
+            out.append(attr(t, "aria-label", words))
+            notes.append(f'"{words}"')
+    return edit(text, out), notes
+
+
+def speak(words):
+    """en or hi when the words make it clear, else ''."""
+    hi, en = len(re.findall(r"[\u0900-\u097f]", words)), len(re.findall(r"\b(the|and|of|to|for|in|our|we|you|with)\b", words, re.I))
+    return "hi" if hi > 40 and hi > en * 4 else "en" if en >= 4 and not hi else ""
+
+
+def lang(text, c):
+    m = Map(text)
+    t, code = m.first("html"), c["details"].get("language", "").strip() or speak(c.get("read") or re.sub(r"<(script|style).*?</\1>|<[^>]+>", " ", text, flags=re.S | re.I))
+    if not t or not code or t["attrs"].get("lang", "").strip():
+        return text, []
+    return edit(text, [attr(t, "lang", code)]), [code]
+
+
+def share(text, c):
+    """What WhatsApp, Facebook and others show when someone shares the page."""
+    m = Map(text)
+    if any(t["attrs"].get("property", "").lower().startswith("og:title") for t in m.all("meta")):
+        return text, []
+    title = next((t["text"].strip() for t in m.all("title") if "svg" not in t["up"]), "")
+    about = next((t["attrs"].get("content", "").strip() for t in m.all("meta") if t["attrs"].get("name", "").lower() == "description"), "")
+    if not title:
+        return text, []
+    lines = [f'<meta property="og:{k}" content="{E(v)}">' for k, v in (("title", title), ("description", about), ("type", "website"), ("image", c.get("photo", ""))) if v]
+    return edit(text, [in_head(m, nl(text).join(lines))]), []
+
+
+def steady(text, c):
+    """Say how big each picture is, so the page does not jump while it loads. Later pictures wait until they are needed."""
+    m, out = Map(text), []
+    for i, t in enumerate(x for x in m.all("img") if "noscript" not in x["up"]):
+        size = c["size"](t["attrs"].get("src", ""))
+        wide = t["attrs"].get("width", "")
+        if not size or "height" in t["attrs"] or "width" in t["attrs"] and not wide.isdigit():
+            continue
+        late = ' loading="lazy"' if i > 2 and "loading" not in t["attrs"] else ""
+        out.append((t["a"] + 4, t["a"] + 4, (f' height="{round(int(wide) * size[1] / size[0])}"' if wide else f' width="{size[0]}" height="{size[1]}"') + late))
+        if c.get("auto"):   # for styles that set only the width
+            style = t["attrs"].get("style", "").strip().rstrip(";")
+            a, b, raw = attr(t, "style", f"{style};height:auto".lstrip(";"))
+            out[-1] = (a, b, raw[:4] + out[-1][2] + raw[4:])
+    return edit(text, out), []
+
+
 def form(text, c):
     m, out, purpose = Map(text), [], c["details"].get("form_purpose", "").strip()
     for f in m.all("form"):
@@ -215,6 +287,7 @@ def trackers(text, c):
     banner = c["banner"].format(names=E(", ".join(sorted(names))))
     link = '<a href="/privacy-policy">Privacy policy</a>'
     assert link in banner, "SiteCheck's banner has changed; update patches.trackers"
+    banner = banner.replace('id="pc-open"', 'id="pc-open" style="padding:10px 18px;margin:8px"')   # big enough to tap
     banner = banner.replace(" " + link, f' <a href="{E(c["policy"])}">Privacy policy</a>' if c["policy"] else "").replace("\n", nl(text))
     if c.get("also"):
         banner += nl(text) + TOLD

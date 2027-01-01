@@ -1,8 +1,10 @@
 # Auto-Fixer
 
-Auto-Fixer changes a client's website files to fix the problems SiteCheck found, then checks that each change worked. It is free and uses no AI service. It works on plain HTML websites and on React websites made with Vite, Create React App or Next.js.
+**It repairs a website's own code, and proves that every repair worked.**
 
-It runs only when you start it, on the one website you choose. It never scans your client list.
+Many tools stop at a list of problems, or add a widget on top of the page. Auto-Fixer changes the real files, opens the website in a real browser after each change, and undoes anything that does not pass. It works on plain HTML websites and on React websites made with Vite, Create React App or Next.js.
+
+It is free, uses no AI service and keeps the client's files on your computer. It runs only when you start it, on the one website you choose. It never scans your client list.
 
 ## When to use it
 
@@ -16,10 +18,14 @@ It runs only when you start it, on the one website you choose. It never scans yo
 
 Put this folder beside your [SiteCheck](https://github.com/Leviken24/SiteCheck) folder. You need Python 3.12, 3.13 or 3.14, and Google Chrome. React websites also need [Node.js](https://nodejs.org), which is free.
 
-- **Windows:** drag the website's folder onto `fix.bat`, then type the live address if there is one.
-- **Mac or Linux:** `pip install -r requirements.txt`, then `python autofix.py path/to/website --url https://example.in`
+- **Windows:** double-click `start.bat`. Auto-Fixer Studio opens in your browser.
+- **Mac or Linux:** `pip install -r requirements.txt`, then `python studio.py`
 
-After you upload the fixed files: `python autofix.py --proof path/to/website-fixed`
+In the Studio you choose a folder, watch each fix being tested, and slide between before and after. You can switch off fixes you do not want, answer the owner's questions, and make one zip for the client. Put your own name and colour on the reports under **Your name on reports**.
+
+You can also work without the Studio: drag a folder onto `fix.bat`, or run `python autofix.py path/to/website --url https://example.in`.
+
+After you upload the fixed files, press **Check the live website**, or run `python autofix.py --proof path/to/website-fixed`.
 
 If SiteCheck already has a report for that address, it is reused and the live website is not opened again.
 
@@ -29,7 +35,7 @@ Everything goes into a new folder that ends in `-fixed`. The original folder is 
 
 | File | What it is |
 | --- | --- |
-| `report.html` | Before and after, with a result for every fix |
+| `report.html` | The client's report: before and after, measurements and every code change |
 | `site` | The fixed website |
 | `changes.patch` | Every text change, which `git apply` can use |
 | `details.json` | Questions for the owner. Fill it in and run again |
@@ -58,8 +64,22 @@ You may delete `work` at any time. Keeping it makes the next run faster.
 | Form boxes without labels | Adds labels for screen readers |
 | Pictures without descriptions | Adds the ones you write in `details.json` |
 | Heavy pictures | Makes them lighter without changing their size on the page |
+| Pale text | Finds the style rule that sets the colour and moves it only as far as WCAG AA needs |
+| Icon buttons and links without names | Names them when the link or icon makes it clear, such as WhatsApp or Menu |
+| Page can jump while loading | Writes each picture's size into the page. On HTML sites, later pictures also load when needed |
+| No language set | Adds English or Hindi when the words make it clear, or the one in `details.json` |
+| No preview when shared | Adds the title, description and, with a live address, a picture |
 
-Each change is kept only if the problem went down, no other check got worse, no new page error appeared and no words went missing. For trackers, it also clicks Reject and Accept to see that both work. Anything that fails is undone and listed in the report.
+## How each fix is tested
+
+A change stays only if all of this is true:
+
+- its problem went down, and no other check got worse
+- no new page error appeared, and no words went missing
+- the page looks the same in a picture comparison, except for changes that are meant to be seen
+- React websites still build, and consent banners work when Accept and Reject are really pressed
+
+The report also measures the homepage on an emulated slow phone, and counts accessibility problems with [axe-core](https://github.com/dequelabs/axe-core) before and after.
 
 ## Limits
 
@@ -68,7 +88,12 @@ Each change is kept only if the problem went down, no other check got worse, no 
 - Pages that need a login or an id in the address are not opened unless the homepage links to them.
 - It knows only the trackers on SiteCheck's short list, and it does not hold back trackers loaded inside embedded frames or modules.
 - HTTPS, browser protections and email records need the hosting or domain settings. The report gives the text to paste.
+- A program can test only some of the WCAG rules. Never promise a client full WCAG compliance from this report.
+- Text colours set by class libraries such as Tailwind are reported, not changed.
+- Speed numbers come from a copy on your computer, so the live website will give different ones.
 - Look over every changed page before you upload it. Send a test message through each form.
 - A report is a technical check, not legal advice or a certificate.
 
-Run the tests with `python tests/test_autofix.py` and `python tests/test_react.py`. The second one downloads real packages and builds four small websites.
+Run the tests with `python tests/test_autofix.py`, `python tests/test_studio.py` and `python tests/test_react.py`. The last one downloads real packages and builds four small websites.
+
+`vendor/axe.min.js` is axe-core by Deque Systems, unchanged, under the Mozilla Public License 2.0. Its licence files are beside it.

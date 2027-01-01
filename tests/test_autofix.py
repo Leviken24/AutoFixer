@@ -71,7 +71,7 @@ why = lambda k: dict(by[k]["undone"])
 assert r["after"] > r["before"]
 assert kept("trackers") == {"index.html", "contact.html"} and "already has" in why("trackers")["banner.html"]
 assert "wider than a phone" in why("mobile")["wide.html"] and {"index.html", "contact.html", "old.html"} <= kept("mobile")
-assert "fragile" in why("labels")["fragile.html"] and (site / "fragile.html").read_bytes() == (src / "fragile.html").read_bytes()
+assert "fragile" in why("labels")["fragile.html"] and '<input name=email id=q>' in (site / "fragile.html").read_text("utf-8")
 assert kept("labels") == {"index.html", "contact.html"}
 assert not kept("form") and not kept("alt") and any("form_purpose" in t for t in r["todo"]) and any("picture" in t for t in r["todo"])
 assert (out / "privacy-draft.txt").is_file() and "[" in (out / "privacy-draft.txt").read_text("utf-8") and not list(site.glob("*privacy*"))
@@ -94,7 +94,7 @@ assert kept("form") == {"index.html", "contact.html"} and kept("alt") == {"index
 assert json.loads((out / "details.json").read_text("utf-8"))["pictures"]["img/shirt.jpg"].startswith("White")
 assert prints(src) == was
 html = (out / "report.html").read_text("utf-8")
-assert "Anvi Cotton Store (demo)" in html and "Needs you" in html and "not legal advice" in html
+assert "Anvi Cotton Store (demo)" in html and "What we need from you" in html and "legal advice or a certificate" in html
 
 # the patch file gives exactly the same pages
 again = T / "again"; build(again)
@@ -140,7 +140,7 @@ i = store.add_site("127.0.0.1", url + "/"); app.check_site(i); scans.clear()
 j = store.add_site("other.example", "http://other.example/")
 r3 = autofix.fix(src, url=url, say=say)
 assert r3["live"]["saved"] and not scans, "a saved report must be reused"
-t = (out / "report.html").read_text("utf-8"); assert "To do on the live website" in t and "_spf.google.com" in t
+t = (out / "report.html").read_text("utf-8"); assert "Settings to change on the live website" in t and "_spf.google.com" in t
 same = autofix.proof(out, say); assert not same["fixed"], same      # nothing uploaded yet: no false success
 live_dir[0] = site
 won = autofix.proof(out, say); assert won["after"] > won["before"] and {"trackers", "mobile", "form"} <= set(won["fixed"]) and not won["broke"], won

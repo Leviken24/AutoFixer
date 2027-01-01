@@ -56,7 +56,7 @@ export function ConsentBanner() {
         <button type="button" data-pc="yes" style={{ padding: "10px 18px" }} onClick={() => save("yes")}>Accept</button>{" "}
         <button type="button" data-pc="no" style={{ padding: "10px 18px" }} onClick={() => save("no")}>Reject</button>
       </div>
-      <button type="button" id="pc-open" onClick={() => setOpen(true)}>Privacy choices</button>
+      <button type="button" id="pc-open" style={{ padding: "10px 18px", margin: 8 }} onClick={() => setOpen(true)}>Privacy choices</button>
     </>
   );
 }
@@ -153,9 +153,7 @@ class Project:
         if not self.out:
             raise self.af.Stop("The website was built, but its index.html was not found in dist, build or out.")
         if self.kind != "next":
-            page = (self.out / "index.html").read_text("utf-8", "replace")
-            m = re.search(r"""(?:src|href)=["']?(/[^"'\s>]*?)/(?:assets|static)/""", page)
-            self.prefix = m[1] if m else ""
+            self.prefix = prefix(self.out)
         self.server, base = self.af.serve(self.out, self.prefix, spa=self.kind != "next")
         self.base = base + ("/#" if self.hash else "")
 
@@ -209,11 +207,17 @@ class Project:
 
     def jsx(self, mode, **c):
         r = subprocess.run([shutil.which("node"), str(HERE / "jsx.mjs")], input=json.dumps(dict(mode=mode, files=self.code(), ctx=dict(
-            dict(known=patches.KNOWN, personal=patches.PERSONAL.pattern, trackers=self.af.scanner.TRACKERS, kind=self.kind, pictures={}, purpose="", policy="", helper="", banner_in="", words={}), **c))),
+            dict(known=patches.KNOWN, personal=patches.PERSONAL.pattern, trackers=self.af.scanner.TRACKERS, kind=self.kind, links=patches.LINKS, hints=patches.HINTS, sizes={}, pictures={}, purpose="", policy="", helper="", banner_in="", words={}), **c))),
             capture_output=True, text=True, encoding="utf-8", timeout=180)
         if r.returncode:
             raise self.af.Stop("The React code could not be read: " + r.stderr.strip()[-400:])
         return json.loads(r.stdout)
+
+
+def prefix(built):
+    """The folder name the website expects to live under, such as /shop, or ''."""
+    m = re.search(r"""(?:src|href)=["']?(/[^"'\s>]*?)/(?:assets|static)/""", (built / "index.html").read_text("utf-8", "replace"))
+    return m[1] if m else ""
 
 
 def hash_of(f):
@@ -271,15 +275,16 @@ def _site(af, pr, q, src, out, details, country, say):
         todo.append(f"Only {MOST} of {len(pages)} page addresses were opened while testing. Look at the others yourself: {', '.join('/' + p for p in pages[MOST:MOST + 10])}.")
         pages = pages[:MOST]
     say(f"Checking {len(pages)} page(s) as they are now...")
+    af.tell("look", when="before")
     old = af.sitecheck(q, pr.base, "", country)
+    af.deep.album(q, pr.base, pages[:af.SHOWN], out / "shots", "before")
+    fast = af.deep.speed(q, pr.base, "")
 
     def look_all():
         return {p: af.look(q, pr.base, p) for p in pages}
-    now, twice = look_all(), look_all()
-    moving = {p: set(now[p]["text"]) ^ set(twice[p]["text"]) for p in pages}   # words that change on every visit, such as the time
-    for p in pages:
-        now[p]["text"] = [t for t in now[p]["text"] if t not in moving[p]]
+    now = af.first_look(q, pr.base, pages)
     state = dict(now=now)
+    start, skip = now, set(details.get("skip", []))
     total = lambda s, key: sum(s[p]["bad"][key] for p in pages)
     name = lambda p: "/" + p
     ctx = dict(details=details, ask_pictures=set(), ask_purpose=False)
@@ -295,7 +300,7 @@ def _site(af, pr, q, src, out, details, country, say):
         try:
             pr.build()
             new = look_all()
-            why = next((w for p in pages if (w := af.worse("weight", before[p], new[p]) if key == "weight" else worse_page(key, before[p], new[p]))), "")
+            why = next((w for p in pages if (w := worse_page(key, before[p], new[p]))), "")
             if not why and key != "weight" and total(new, key) >= total(before, key):
                 why = "it did not solve the problem"
             if not why and key == "mobile" and any(af.phone_width(q, pr.base, p) > 400 for p in pages):
@@ -309,20 +314,25 @@ def _site(af, pr, q, src, out, details, country, say):
                 (pr.work / f).unlink() if b is None else (pr.work / f).write_bytes(b)
             state["stale"] = True
             return why
-        for p in pages:   # only words that were always there are watched
-            new[p]["text"] = [t for t in new[p]["text"] if t in before[p]["text"]]
-        state.update(now=new, stale=False)
+        state.update(now={p: af.settle(new[p], before[p]) for p in pages}, stale=False)
         pr.changed.update(files)
         return ""
 
     def worse_page(key, a, b):
-        if key != "weight" and b["bad"][key] > a["bad"][key]:
+        if b["bad"].get(key, 0) > a["bad"].get(key, 0):
             return f"it made a page worse ({af.NAMES[key].lower()})"
-        return af.worse("weight", {**a, "boxes": 0}, {**b, "boxes": 0})
+        flat = lambda l: {**l, "bad": {**l["bad"], key: 0}}   # one page may stay the same while others improve
+        return af.worse(key, flat(a), flat(b))
 
     def step(key, files, notes=(), split=True, left_note=""):
         """One fix. Tries all its files together, then one by one if that fails."""
         before, kept, undone = state["now"], [], []
+        if key in skip:
+            if total(before, key):
+                done.append(dict(key=key, kept=[], undone=[], left=total(before, key), files=[], notes=[], diff=[], off=True))
+            return
+        af.tell("fix", key=key, name=af.NAMES[key])
+        was = {f: (pr.work / f).read_bytes() if (pr.work / f).is_file() else None for f in files}
         if files:
             why = attempt(key, files)
             if why and split and len(files) > 1:
@@ -337,7 +347,7 @@ def _site(af, pr, q, src, out, details, country, say):
             kept = [(name(p), before[p]["bad"][key], after[p]["bad"][key]) for p in pages if after[p]["bad"][key] < before[p]["bad"][key]]
         left = total(state["now"], key)
         bad = {f for u, _ in undone for f in u.split(", ")}
-        done.append(dict(key=key, kept=kept, undone=undone, left=left, files=sorted(set(files) - bad), notes=[n for n in notes if n[0] not in bad]))
+        done.append(dict(key=key, kept=kept, undone=undone, left=left, files=sorted(set(files) - bad), diff=af.difference(was, pr.work), notes=[n for n in notes if n[0] not in bad]))
         if kept or undone or left:
             say(f"  {af.NAMES[key]}: {len(kept)} page(s) fixed, {len(undone)} change(s) undone, {left} problem(s) left")
         if left and left_note and not undone:
@@ -350,12 +360,12 @@ def _site(af, pr, q, src, out, details, country, say):
     own = next((p for p in pages if "privacy" in p.lower()), "")
     policy = (("#/" if pr.hash else pr.prefix + "/") + own) if own else ""
 
-    for key in ("mobile", "google"):
+    for key in ("lang", "mobile", "google", "share"):
         if not total(state["now"], key):
             continue
         if shell:
             text, e = af.load(pr.work / shell)
-            new, notes = getattr(patches, key)(text, dict(ctx, words=words))
+            new, notes = getattr(patches, key)(text, dict(ctx, words=words, read=" ".join(t for p in pages for t in state["now"][p]["words"])))
             step(key, {shell: new.encode(e, "xmlcharrefreplace")} if new != text else {}, [(shell, n) for n in notes],
                  left_note="Some pages still lack a title or description. They need their own wording from the owner." if key == "google" else "")
         elif key == "google":
@@ -365,7 +375,7 @@ def _site(af, pr, q, src, out, details, country, say):
             files = {f: t for f, t in r["files"].items() if f == layout}
             step(key, enc(files), [n for n in r["notes"] if n[0] == layout],
                  left_note="Some pages still lack a title or description. Add them in the page's own metadata, or in next/head for the older pages folder.")
-        else:
+        elif key != "share":
             step(key, {})
     if total(state["now"], "labels"):
         r = pr.jsx("labels")
@@ -380,13 +390,29 @@ def _site(af, pr, q, src, out, details, country, say):
         r = pr.jsx("form", purpose=details.get("form_purpose", "").strip(), policy=policy)
         ctx["ask_purpose"] = r["askPurpose"]
         step("form", enc(r["files"]), left_note="" if r["askPurpose"] else "A form still needs a privacy note. Its boxes come from a component or an outside service, so add the note by hand.")
+    for key in ("names", "steady"):
+        if total(state["now"], key):
+            know = sizes(af, pr) if key == "steady" else {}
+            r = pr.jsx(key, sizes=know)
+            step(key, enc(r["files"]))
+            if key == "steady" and r["files"] and key not in skip and not done[-1]["kept"]:   # try again for styles that set only a width
+                done.pop()
+                step(key, enc(pr.jsx(key, sizes=know, auto=True)["files"]))
+            todo += r["manual"] if total(state["now"], key) else []
+    if total(state["now"], "contrast"):
+        step("contrast", *clear_text(af, pr, state["now"]), split=True,
+             left_note="Some text is still hard to read. Its colour comes from a class library or from code, so change it there. The report's rule list shows where.")
     hold_trackers(af, pr, state, step, pages, total, shell, policy, todo)
-    weigh(af, pr, attempt, done, say)
+    if "weight" not in skip:
+        weigh(af, pr, attempt, done, say)
 
     if state.get("stale"):
         pr.build()
     say("Checking the fixed copy...")
+    af.tell("look", when="after")
     new = af.sitecheck(q, pr.base, "", country)
+    af.deep.album(q, pr.base, pages[:af.SHOWN], out / "shots", "after")
+    ctx.update(start=start, now=state["now"], pages=pages, speed=[fast, af.deep.speed(q, pr.base, "")])
     af.copy(src, out / "site")
     for f, b in pr.changed.items():
         (out / "site" / f).parent.mkdir(parents=True, exist_ok=True)
@@ -397,6 +423,30 @@ def _site(af, pr, q, src, out, details, country, say):
     if pr.out:
         shutil.copytree(pr.out, ready_made)
     return old, new, done, ctx, list(dict.fromkeys(todo))
+
+
+def sizes(af, pr):
+    """{how the code names a picture: its size}"""
+    out = {}
+    for f in af.listing_own(pr.work):
+        if f.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gif")) and (size := af.measure(pr.work / f)):
+            out["/" + f[7:] if f.startswith("public/") else f] = list(size)
+    return out
+
+
+def clear_text(af, pr, now):
+    """Style sheets with readable colours in place of pale ones, and what changed."""
+    found, _ = af.deep.groups(now)
+    sheets = {f: af.load(pr.work / f) for f in af.listing_own(pr.work) if f.endswith((".css", ".scss", ".sass", ".less")) and not f.startswith("public/")}
+    new, notes = {f: t for f, (t, _) in sheets.items()}, []
+    for (_, rule, _), pairs in found.items():
+        colour = af.deep.readable(pairs)
+        for f in new:
+            if colour and (t := af.deep.recolor(new[f], rule, colour)) != new[f]:
+                new[f] = t
+                notes.append((f, f"{rule[:80]}: {pairs[0]['fg']} to {colour}"))
+                break
+    return {f: t.encode(sheets[f][1]) for f, t in new.items() if t != sheets[f][0]}, notes
 
 
 def hold_trackers(af, pr, state, step, pages, total, shell, policy, todo):
@@ -468,4 +518,4 @@ def weigh(af, pr, attempt, done, say):
     bad = {f for f, _ in undone}
     kept = [(f, size[f], len(light[f])) for f in sorted(light) if f not in bad]
     say(f"  {af.NAMES['weight']}: {len(kept)} picture(s) made lighter, {len(undone)} not changed")
-    done.append(dict(key="weight", kept=kept, undone=undone, left=0, notes=[]))
+    done.append(dict(key="weight", kept=kept, undone=undone, left=0, notes=[], diff=[]))

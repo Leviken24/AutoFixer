@@ -97,6 +97,32 @@ for (const { file, text } of files) {
     es.push([n.openingElement.name.end, n.openingElement.name.end, ` alt=${w.toLowerCase() === "decoration" ? '""' : say(w)}`]);
   });
 
+  if (mode === "names") walk(ast, (n) => {
+    if (n.type !== "JSXElement" || !["a", "button", "Link", "NavLink"].includes(tag(n)) || spread(n)) return;
+    const a = attrs(n);
+    if (a["aria-label"] || a["aria-labelledby"] || a.title) return;
+    let words = false, hint = [lit(a.className), lit(a.id)];
+    n.children.forEach((c) => walk(c, (x) => {
+      if (x.type === "JSXText" && x.value.trim() || x.type === "JSXExpressionContainer" && x.expression.type !== "JSXEmptyExpression") words = true;
+      if (x.type === "JSXElement") { const b = attrs(x); hint.push(tag(x), lit(b.className)); if (b.alt || b["aria-label"] || spread(x) || b.children) words = true; }
+    }));
+    if (words) return;
+    const href = lit(a.href ?? a.to) ?? "", h = hint.filter(Boolean).join(" ");
+    const name = ctx.links.find(([rx]) => href && new RegExp(rx, "i").test(href))?.[1] ?? ctx.hints.find(([rx]) => new RegExp(rx, "i").test(h))?.[1];
+    if (name) { es.push([n.openingElement.name.end, n.openingElement.name.end, ` aria-label=${J(name)}`]); out.notes.push([file, `"${name}"`]); }
+    else out.manual.push(`Give a name to the icon-only ${tag(n) === "button" ? "button" : "link"} in ${line(n)}.`);
+  });
+
+  if (mode === "steady") walk(ast, (n) => {
+    if (n.type !== "JSXElement" || tag(n) !== "img" || spread(n)) return;
+    const a = attrs(n), ex = a.src?.value?.expression;
+    const wide = lit(a.width) ?? a.width?.value?.expression?.value;
+    if (!a.src || a.height || a.width && !/^\d+$/.test(wide) || ctx.auto && a.style) return;
+    const key = lit(a.src) ?? (ex?.type === "Identifier" && from[ex.name]?.startsWith(".") ? path.join(path.dirname(file), from[ex.name]) : "");
+    const size = ctx.sizes[key];
+    if (size) es.push([n.openingElement.name.end, n.openingElement.name.end, (a.width ? ` height={${Math.round(wide * size[1] / size[0])}}` : ` width={${size[0]}} height={${size[1]}}`) + (ctx.auto ? ' style={{ height: "auto" }}' : "")]);
+  });
+
   if (mode === "form") walk(ast, (n) => {
     if (n.type !== "JSXElement" || tag(n) !== "form" || !n.closingElement) return;
     const whole = text.slice(n.openingElement.end, n.closingElement.start);

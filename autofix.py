@@ -11,6 +11,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlparse
 
 HERE = Path(__file__).resolve().parent
+DATA = Path(os.environ.get("AUTOFIXER_DATA") or HERE / "data")   # your name for reports, and the list of results
 for spot in filter(None, [os.environ.get("SITECHECK"), HERE / "SiteCheck", HERE.parent / "SiteCheck", HERE.parent / "sitecheck", HERE]):
     if (Path(spot) / "scanner.py").is_file():
         sys.path.insert(0, str(spot))
@@ -18,19 +19,29 @@ for spot in filter(None, [os.environ.get("SITECHECK"), HERE / "SiteCheck", HERE.
 else:
     sys.exit("SiteCheck was not found. Put its folder beside this one, or set SITECHECK to its path.")
 import app, checks, countries, fixes, scanner, store   # from SiteCheck
-import patches, react
+import deep, patches, react, report as paper
 
+SHOWN = 6   # pages pictured in the report
 MOST, BIG, WIDE = 40, 300_000, 1920   # pages tried, bytes that make a picture heavy, widest picture kept
 SKIP = {".git", "node_modules", "__pycache__", ".svn", ".idea", ".vscode"}
 TEMPLATES = {".php", ".liquid", ".twig", ".jsp", ".aspx", ".erb", ".vue", ".svelte", ".astro"}
 LIVE = {"https": "Secure connection", "mixed": "Files loaded without security", "headers": "Browser protections", "spf": "Email sender list", "dmarc": "Fake email protection"}
 NAMES = {"trackers": "Trackers wait for consent", "form": "Privacy note beside forms", "mobile": "Phone setup", "google": "Title and description for Google",
-         "labels": "Labels on form boxes", "alt": "Picture descriptions", "weight": "Lighter pictures"}
+         "labels": "Labels on form boxes", "alt": "Picture descriptions", "weight": "Lighter pictures", "lang": "Language of the page", "share": "Preview when shared",
+         "names": "Names for icon buttons and links", "steady": "Page stays still while loading", "contrast": "Text that is easy to read", "other": "Other accessibility rules"}
+STILL = {"trackers", "mobile", "google", "labels", "alt", "lang", "share", "names", "steady", "weight"}   # these must not change how a page looks
+EVENTS = bool(os.environ.get("AUTOFIXER_EVENTS"))
 E = lambda s: html.escape(str(s), quote=True)
 
 
 class Stop(Exception):
     """A plain message for the person using Auto-Fixer."""
+
+
+def tell(kind, **more):
+    """Live progress for the Studio window."""
+    if EVENTS:
+        print("\x1e" + json.dumps(dict(kind=kind, **more)), flush=True)
 
 
 # ---- files
@@ -113,7 +124,7 @@ class Quiet:
         self.b = browser
 
     def new_context(self, **k):
-        ctx = self.b.new_context(**k)
+        ctx = self.b.new_context(**{"bypass_csp": True, **k})
         ctx.route("**/*", lambda r: r.abort() if scanner.tracker(scanner.host(r.request.url)) else r.continue_())
         return ctx
 
@@ -133,9 +144,12 @@ def look(browser, base, page):
         p.goto(f"{base}/{quote(page)}", wait_until="load", timeout=30000)
         p.wait_for_timeout(700)
         d, x, s = scanner.read(p), scanner.read(p, app.EXTRA_JS), scanner.read(p, SEE)
+        m, ax, pic = scanner.read(p, deep.MORE), deep.axe(p), deep.print_of(p)
         bare = [f for f in d["forms"] if not re.search(r"privacy|consent|i agree|personal data", f["text"], re.I)]
         return dict(bad=dict(trackers=len({t for h in seen if (t := scanner.tracker(h))}), form=len(bare), mobile=int(not x["mobile"]),
-                             google=(not x["title"].strip()) + (not x["description"].strip()), labels=x["nolabel"], alt=x["noalt"]),
+                             google=(not x["title"].strip()) + (not x["description"].strip()), labels=x["nolabel"], alt=x["noalt"], share=m["share"], steady=m["steady"],
+                             **(ax[0] if ax else dict(lang=0, names=0, contrast=0, other=0))),
+                    rules=ax[1] if ax else None, pale=ax[2] if ax else [], pic=pic, words=s["text"],
                     banner=d["banner"] and d["reject"], errors=errs, text=s["text"], boxes=s["boxes"])
     finally:
         ctx.close()
@@ -174,7 +188,7 @@ def consent_works(browser, base, page):
 
 def worse(key, old, new):
     """Why a change must be undone, or ''."""
-    if key != "weight" and old["bad"][key] and new["bad"][key] >= old["bad"][key]:
+    if key and key != "weight" and old["bad"][key] and new["bad"][key] >= old["bad"][key]:
         return "it did not solve the problem"
     for k, n in new["bad"].items():
         if n > old["bad"][k]:
@@ -187,8 +201,12 @@ def worse(key, old, new):
     gone = [t for t in old["text"] if lost.keys() & set(t.split())]
     if gone:
         return f'words went missing from the page: "{gone[0][:60]}"'
-    if key == "weight" and old["boxes"] != new["boxes"]:
+    if key in ("weight", "steady") and old["boxes"] != new["boxes"]:
         return "a picture changed size on the page"
+    if key in STILL and not old.get("moves"):
+        far = deep.moved(old["pic"], new["pic"])
+        if far is not None and far > (.02 if key == "weight" else .003):
+            return f"the page looked different afterwards ({max(far * 100, .1):.1f}% of it)"
     return ""
 
 
@@ -225,24 +243,70 @@ def heavy(site, pages):
         text = load(site / p)[0]
         css_here = css + " ".join(re.findall(r"url\([^)]*\)", text))
         for t in patches.Map(text).all("img"):
-            src = unquote(urlparse(t["attrs"].get("src", "")).path)
-            if not src or "://" in t["attrs"]["src"] or t["attrs"]["src"].startswith(("data:", "//")):
-                continue
-            f = (site / src.lstrip("/") if src.startswith("/") else site / Path(p).parent / src).resolve()
-            if f.is_file() and f.is_relative_to(site.resolve()) and f.stat().st_size > BIG and f.name not in css_here:
+            f = near(site, p, t["attrs"].get("src", ""))
+            if f and f.stat().st_size > BIG and f.name not in css_here:
                 out.setdefault(f, set()).add(p)
     return out
 
 
-def improve(browser, site, pages, details, say=print):
+ORDER = ("lang", "mobile", "google", "share", "labels", "names", "alt", "steady", "form", "trackers")
+
+
+def measure(path):
+    """Width and height of a picture as people see it, or None."""
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(path) as im:
+            return ImageOps.exif_transpose(im).size
+    except Exception:
+        return None
+
+
+def difference(before, folder):
+    """Readable code changes of one fix. before: {file: old bytes, or None if it is new}."""
+    out = []
+    for f, old in before.items():
+        new = (folder / f).read_bytes() if (folder / f).is_file() else b""
+        if new == (old or b"") or b"\0" in new:
+            continue
+        x, y = ((t or b"").decode("utf-8", "replace").splitlines() for t in (old, new))
+        out.append(dict(file=f, lines=[l[:400] for l in list(difflib.unified_diff(x, y, lineterm="", n=2))[2:160]]))
+    return out
+
+
+def first_look(browser, base, pages):
+    """Every page, opened twice, to learn what changes by itself."""
+    now = {}
+    for p in pages:
+        now[p], twice = look(browser, base, p), look(browser, base, p)
+        same = set(twice["text"])
+        now[p]["text"] = [t for t in now[p]["text"] if t in same]
+        far = deep.moved(now[p]["pic"], twice["pic"])
+        now[p]["moves"] = far is None or far > .003
+    return now
+
+
+def settle(new, old):
+    """Keep watching only what was steady from the start."""
+    had = set(old["text"])
+    return {**new, "moves": old.get("moves"), "text": [t for t in new["text"] if t in had]}
+
+
+def improve(browser, site, pages, details, say=print, address=""):
     """Apply each fix to the copy, look again, and undo what does not hold up."""
     srv, base = serve(site)
     ctx = dict(details=details, trackers=scanner.TRACKERS, banner=fixes.BANNER, ask_pictures=set(), ask_purpose=False)
-    done = []
+    done, skip = [], set(details.get("skip", []))
     try:
-        now = {p: look(browser, base, p) for p in pages}
-        for key in ("mobile", "google", "labels", "alt", "form", "trackers"):
+        now = first_look(browser, base, pages)
+        ctx["start"] = now.copy()
+        for key in ORDER:
             tried, notes, kept, undone = {}, [], [], []
+            if key in skip:
+                done.append(dict(key=key, kept=[], undone=[], left=sum(now[p]["bad"][key] for p in pages), notes=[], diff=[], off=True))
+                continue
+            if any(now[p]["bad"][key] for p in pages):
+                tell("fix", key=key, name=NAMES[key])
             for p in pages:
                 if not now[p]["bad"][key]:
                     continue
@@ -250,7 +314,8 @@ def improve(browser, site, pages, details, say=print):
                     undone.append((p, "it already has a consent banner; change that banner's settings instead"))
                     continue
                 text, enc = load(site / p)
-                ctx["policy"] = patches.policy_link(text, p, pages)
+                local = lambda src: near(site, p, src)
+                ctx.update(policy=patches.policy_link(text, p, pages), read=" ".join(t for l in now.values() for t in l["words"]), size=lambda src: measure(f) if (f := local(src)) else None, photo=photo(site, p, text, address))
                 new, n = getattr(patches, key)(text, ctx)
                 if new != text:
                     try:
@@ -264,6 +329,12 @@ def improve(browser, site, pages, details, say=print):
             for p, before in tried.items():
                 new = look(browser, base, p)
                 why = worse(key, now[p], new)
+                if why and key == "steady":   # try again for styles that set only a width
+                    enc = load(site / p)[1]
+                    text = before.decode(enc)
+                    (site / p).write_bytes(patches.steady(text, {**ctx, "auto": True, "size": lambda src: measure(f) if (f := near(site, p, src)) else None})[0].encode(enc))
+                    new = look(browser, base, p)
+                    why = worse(key, now[p], new)
                 if not why and key == "mobile" and phone_width(browser, base, p) > 400:
                     why = "the page is wider than a phone screen, so its layout needs work first"
                 if not why and key == "trackers":
@@ -273,14 +344,16 @@ def improve(browser, site, pages, details, say=print):
                     undone.append((p, why))
                 else:
                     kept.append((p, now[p]["bad"][key], new["bad"][key]))
-                    now[p] = new
+                    now[p] = settle(new, now[p])
             left = sum(now[p]["bad"][key] for p in pages)
             good = {p for p, *_ in kept}
-            done.append(dict(key=key, kept=kept, undone=undone, left=left, notes=[n for n in notes if n[0] in good]))
+            done.append(dict(key=key, kept=kept, undone=undone, left=left, notes=[n for n in notes if n[0] in good], diff=difference({p: tried[p] for p in good}, site)))
             if kept or undone or left:
                 say(f"  {NAMES[key]}: {len(kept)} page(s) fixed, {len(undone)} not changed, {left} problem(s) left")
+        if "contrast" not in skip:
+            clear_text(browser, base, site, pages, now, done, say)
         kept, undone = [], []
-        for f, where in heavy(site, pages).items():
+        for f, where in ({} if "weight" in skip else heavy(site, pages)).items():
             raw, light, name = f.read_bytes(), shrink(f), f.relative_to(site.resolve()).as_posix()
             if light is None:
                 continue
@@ -293,10 +366,75 @@ def improve(browser, site, pages, details, say=print):
                 kept.append((name, len(raw), len(light)))
         if kept or undone:
             say(f"  {NAMES['weight']}: {len(kept)} picture(s) made lighter, {len(undone)} not changed")
-            done.append(dict(key="weight", kept=kept, undone=undone, left=0, notes=[]))
+            done.append(dict(key="weight", kept=kept, undone=undone, left=0, notes=[], diff=[]))
+        ctx["now"] = now
     finally:
         srv.shutdown()
     return done, ctx
+
+
+def near(site, page, src):
+    """The file in the site that an address on a page points to, or None."""
+    path = unquote(urlparse(src).path)
+    if not path or "://" in src or src.startswith(("data:", "//")):
+        return None
+    f = (site / path.lstrip("/") if path.startswith("/") else site / Path(page).parent / path).resolve()
+    return f if f.is_file() and f.is_relative_to(site.resolve()) else None
+
+
+def photo(site, page, text, address):
+    """Full address of the page's first good-sized picture, for share previews. '' without a live address."""
+    for t in patches.Map(text).all("img") if address else ():
+        f = near(site, page, t["attrs"].get("src", ""))
+        size = f and measure(f)
+        if size and size[0] >= 400 and size[1] >= 200:
+            return address.rstrip("/") + "/" + quote(f.relative_to(site.resolve()).as_posix())
+    return ""
+
+
+def clear_text(browser, base, site, pages, now, done, say):
+    """Darken or lighten hard-to-read text in the style rule that sets its colour."""
+    key = "contrast"
+    if not any(now[p]["bad"][key] for p in pages):
+        return
+    tell("fix", key=key, name=NAMES[key])
+    found, hand = deep.groups(now)
+    was, notes, start = {}, [], {p: now[p]["bad"][key] for p in pages}
+    undone = []
+    for (href, rule, page), pairs in found.items():
+        colour = deep.readable(pairs)
+        f = near(site, "", href[len(base):]) if href.startswith(base) else site / page if page else None
+        if not colour or not f:
+            continue
+        text, enc = load(f)
+        if href:
+            new = deep.recolor(text, rule, colour)
+        else:
+            new = text
+            for t in reversed(patches.Map(text).all("style")):
+                if t["end"] is not None and (css := deep.recolor(text[t["b"]:t["end"]], rule, colour)) != text[t["b"]:t["end"]]:
+                    new = text[:t["b"]] + css + text[t["end"]:]
+                    break
+        if new == text:
+            continue
+        name, before = f.relative_to(site.resolve() if href else site).as_posix(), f.read_bytes()
+        f.write_bytes(new.encode(enc))
+        every = pages if href else [page]
+        after = {p: look(browser, base, p) for p in every}
+        why = next((w for p in every if (w := worse("", now[p], after[p]))), "")
+        if not why and sum(after[p]["bad"][key] for p in every) >= sum(now[p]["bad"][key] for p in every):
+            why = "it did not solve the problem"
+        if why:
+            f.write_bytes(before)
+            undone.append((f"{name}: {rule[:80]}", why))
+        else:
+            was.setdefault(name, before)
+            notes.append((name, f"{rule[:80]}: {pairs[0]['fg']} to {colour}"))
+            now.update({p: settle(after[p], now[p]) for p in every})
+    kept = [(p, start[p], now[p]["bad"][key]) for p in pages if now[p]["bad"][key] < start[p]]
+    left = sum(now[p]["bad"][key] for p in pages)
+    done.append(dict(key=key, kept=kept, undone=undone, left=left, notes=notes, diff=difference(was, site)))
+    say(f"  {NAMES[key]}: {len(kept)} page(s) fixed, {len(undone)} not changed, {left} problem(s) left")
 
 
 def sitecheck(browser, base, start, country):
@@ -351,63 +489,62 @@ def live_report(url):
     return dict(url=url, country=country, raw=r, checks=cs, score=checks.score(cs), at=time.time(), saved=False)
 
 
-CSS = """body{font:16px/1.55 system-ui,sans-serif;color:#17232b;background:#f6f8f8;margin:0}main{max-width:900px;margin:auto;padding:32px 20px}
-h1{margin:0 0 4px}h2{margin:36px 0 10px;font-size:20px}.mute{color:#55656e}.score{display:flex;gap:28px;align-items:center;background:#fff;border:1px solid #d6dee1;border-radius:8px;padding:18px 22px;margin:20px 0}
-.score b{font-size:44px;line-height:1}.score .up{color:#16704a}table{width:100%;border-collapse:collapse;background:#fff;border:1px solid #d6dee1}td,th{padding:10px 12px;text-align:left;vertical-align:top;border-top:1px solid #e3e9eb;overflow-wrap:anywhere}
-td:first-child{min-width:110px}.shots{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}.shots img{width:100%;border:1px solid #d6dee1}figure{margin:0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#fff;border:1px solid #d6dee1;padding:12px;font-size:13px}"""
-
-
-def page(title, body):
-    return f"<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{E(title)}</title><style>{CSS}</style><main>{body}</main></html>"
-
-
-def report(name, old, new, done, todo, live):
-    (r0, c0, s0), (r1, c1, s1) = old, new
-    rows = ""
-    for d in done:
-        if d["kept"]:
-            if d["key"] == "weight":
-                how = "<br>".join(f"{E(f)}: {a / 1e6:.1f} MB to {b / 1e6:.1f} MB" for f, a, b in d["kept"])
-            else:
-                how = "<br>".join(f"{E(p)}: {a} problem{'' if a == 1 else 's'} to {b}" for p, a, b in d["kept"])
-            if d.get("files"):
-                how += f"<br><span class=mute>Changed: {E(', '.join(d['files']))}</span>"
-            rows += f"<tr><td>{NAMES[d['key']]}<td>{how}"
-    back = "".join(f"<tr><td>{NAMES[d['key']]}<td>{E(p)}<td>{E(w[:1].upper() + w[1:])}" for d in done for p, w in d["undone"])
-    words = "".join(f"<tr><td>{E(p)}<td>{E(t)}" for d in done if d["key"] == "google" for p, t in d["notes"])
-    shot = lambda r, t: f"<figure><img src='data:image/jpeg;base64,{r['shot']}' alt='{t}'><figcaption>{t}</figcaption></figure>" if r.get("shot") else ""
-    kit = ""
-    if live:
-        kit = "<h2>To do on the live website</h2><p>Files alone cannot change these. They are checked when you run the proof step after uploading.</p>" + "".join(
-            f"<h3>{E(t)}</h3><p>{E(w)}</p><pre>{E(x)}</pre>" for t, w, x in fixes.kit(live["raw"], [c for c in live["checks"] if c["key"] in LIVE], name, live["country"]))
-    return page(f"Fixes for {name}", f"""<h1>Fixes for {E(name)}</h1><p class=mute>{time.strftime('%d %b %Y')} · tested on a copy on this computer, not on the live website</p>
-<div class=score><div><span class=mute>Before</span><br><b>{s0}</b></div><div><span class=mute>After</span><br><b class="{'up' if s1 > s0 else ''}">{s1}</b></div>
-<div>SiteCheck score out of 100 for the homepage, contact and privacy pages. It leaves out the secure connection, browser protections and email records, which only the live website can show.</div></div>
-<h2>Fixed and checked again</h2>{'<table><tr><th>Fix<th>Result' + rows + '</table>' if rows else '<p>No change passed its check.</p>'}
-{'<h2>Wording to check with the owner</h2><p>Taken from words already on the page.</p><table>' + words + '</table>' if words else ''}
-{'<h2>Tried or skipped, and left as it was</h2><table><tr><th>Fix<th>Where<th>Why' + back + '</table>' if back else ''}
-{'<h2>Needs you</h2><ul>' + ''.join(f'<li>{E(t)}' for t in todo) + '</ul>' if todo else ''}
-<h2>Before and after</h2><div class=shots>{shot(r0, 'Before')}{shot(r1, 'After')}</div>{kit}
-<p class=mute>This is a technical check, not legal advice or a certificate. Look over every changed page before you upload it.</p>""")
-
-
-def html_site(q, src, out, pages, details, country, say):
+def html_site(q, src, out, pages, details, country, say, address=""):
     """Plain HTML pages: (SiteCheck before, SiteCheck after, what was done, questions for the owner, notes)."""
     site = out / "site"
     copy(src, site)
 
-    def whole(folder):
+    def whole(folder, when):
         srv, base = serve(folder)
         try:
-            return sitecheck(q, base, pages[0], country)
+            tell("look", when=when)
+            got = sitecheck(q, base, pages[0], country)
+            deep.album(q, base, pages[:SHOWN], out / "shots", when)
+            return got, deep.speed(q, base, pages[0])
         finally:
             srv.shutdown()
     say(f"Checking {len(pages)} page(s) as they are now...")
-    old = whole(src)
+    old, fast0 = whole(src, "before")
     say("Trying each fix on a copy...")
-    done, ctx = improve(q, site, pages, details, say)
+    done, ctx = improve(q, site, pages, details, say, address)
     say("Checking the fixed copy...")
-    return old, whole(site), done, ctx, []
+    new, fast1 = whole(site, "after")
+    ctx.update(speed=[fast0, fast1], pages=pages)
+    return old, new, done, ctx, []
+
+
+def tally(looks):
+    """Accessibility problems over all pages, biggest first."""
+    out = {}
+    for l in looks.values():
+        for v in l["rules"] or ():
+            t = out.setdefault(v["id"], {**v, "count": 0})
+            t["count"] += v["count"]
+    return sorted(out.values(), key=lambda v: -v["count"])
+
+
+def only_one(out):
+    """Two runs in one results folder would spoil each other. The computer frees this lock even after a crash."""
+    f = open(out / ".lock", "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        raise Stop("This website is already being fixed in another window.")
+    return f
+
+
+def load_brand():
+    try:
+        return json.loads((DATA / "brand.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def fix(folder, out=None, url="", say=print):
@@ -440,9 +577,11 @@ def fix(folder, out=None, url="", say=print):
         except ValueError:
             raise Stop("details.json has a typing mistake in it. Check the quotes and commas.")
     out.mkdir(parents=True, exist_ok=True)
+    held = only_one(out)   # kept open until this run ends
     site = out / "site"
-    if site.exists():
-        shutil.rmtree(site)   # only ever Auto-Fixer's own earlier copy
+    for d in (site, out / "shots"):
+        if d.exists():
+            shutil.rmtree(d)   # only ever Auto-Fixer's own earlier copy
     mine.write_text("{}", "utf-8")
     with sync_playwright() as p:
         b = app.launch(p)
@@ -451,9 +590,10 @@ def fix(folder, out=None, url="", say=print):
             if kind:
                 old, new, done, ctx, todo = react.site(sys.modules[__name__], q, src, out, kind, details, country, say)
             else:
-                old, new, done, ctx, todo = html_site(q, src, out, pages, details, country, say)
+                old, new, done, ctx, todo = html_site(q, src, out, pages, details, country, say, live["url"] if live else "")
         finally:
             b.close()
+    extra = list(todo)   # notes about the code, which the client may also want to see
     pics = details.get("pictures", {})
     if ctx["ask_pictures"]:
         todo.append(f"Describe {len(ctx['ask_pictures'])} picture(s) in details.json, or write \"decoration\" for ones that add no meaning. Then run this again.")
@@ -467,13 +607,19 @@ def fix(folder, out=None, url="", say=print):
         todo.append(f"Only the first {MOST} pages were fixed. {len(found) - MOST} more were left as they were.")
     if kinds:
         todo.append(f"Files ending in {', '.join(kinds)} were left as they were. Auto-Fixer changes plain HTML pages and React code only.")
-    ask.write_text(json.dumps({**details, "business": details.get("business", ""), "form_purpose": details.get("form_purpose", ""),
+    ask.write_text(json.dumps({**details, "business": details.get("business", ""), "form_purpose": details.get("form_purpose", ""), "language": details.get("language", ""),
                                "pictures": {**{s: "" for s in sorted(ctx["ask_pictures"])}, **pics}}, indent=2, ensure_ascii=False), "utf-8")
     (out / "changes.patch").write_bytes(patch(src, site))
     name = details.get("business") or (urlparse(live["url"]).hostname if live else src.name)
-    (out / "report.html").write_text(report(name, old, new, done, todo, live), "utf-8")
-    result = dict(name=name, kind=kind or "html", before=old[2], after=new[2], done=done, todo=todo, live=live)
+    need = [t for t, yes in ((f"A short description of {len(ctx['ask_pictures'])} picture(s), so people who cannot see them know what they show.", ctx["ask_pictures"]),
+                            ("One sentence on what you do with the details people send through your form.", ctx["ask_purpose"]),
+                            ("A privacy policy page. We can send a draft, and a lawyer should review it.", bad & {"policy", "policy_points"})) if yes]
+    result = dict(name=name, need=need, kind=kind or "html", at=time.time(), before=old[2], after=new[2], done=done, todo=todo, notes=extra, live=live, source=str(src), url=url, pages=ctx["pages"][:SHOWN],
+                  checked=len(ctx["pages"]), speed=ctx["speed"], rules=[tally(ctx["start"]), tally(ctx["now"])])
     mine.write_text(json.dumps(result, indent=1), "utf-8")
+    (out / "report.html").write_text(paper.client(out, result, load_brand()), "utf-8")
+    held.close()
+    tell("end", out=str(out))
     say(f"Score {old[2]} -> {new[2]}. Open {out / 'report.html'}")
     return result
 
@@ -493,10 +639,7 @@ def proof(out, say=print):
     cs = checks.checks(r, was["country"])
     now, (fixed, broke) = checks.score(cs), checks.compare(was["checks"], cs)
     still = checks.problems(cs)
-    li = lambda xs: "<ul>" + "".join(f"<li>{E(c['title'])}" for c in xs) + "</ul>" if xs else "<p>None.</p>"
-    (out / "proof.html").write_text(page("Live proof", f"""<h1>Live website check</h1><p class=mute>{E(was['url'])} · {time.strftime('%d %b %Y')}</p>
-<div class=score><div><span class=mute>Before</span><br><b>{was['score']}</b></div><div><span class=mute>Now</span><br><b>{now}</b></div></div>
-<h2>Fixed on the live website</h2>{li(fixed)}<h2>New problems</h2>{li(broke)}<h2>Still to do</h2>{li(still)}"""), "utf-8")
+    (out / "proof.html").write_text(paper.live(was, now, fixed, broke, still, load_brand()), "utf-8")
     say(f"Live score {was['score']} -> {now}. Fixed: {len(fixed)}. New problems: {len(broke)}. Open {out / 'proof.html'}")
     return dict(before=was["score"], after=now, fixed=[c["key"] for c in fixed], broke=[c["key"] for c in broke])
 
