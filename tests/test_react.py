@@ -35,6 +35,7 @@ FORM = '''export default function Form() {
       <input type="tel" name="phone" />
       <input name="zq7" />
       <label>City <input name="city" /></label>
+      <label>Order number *</label><input name="zq8" placeholder="e.g. 1024" />
       <button className="go">Send</button>
     </form>
   );

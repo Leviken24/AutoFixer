@@ -66,7 +66,7 @@ def listing_own(folder):
     out = []
     for root, dirs, files in os.walk(folder):
         r = Path(root)
-        dirs[:] = sorted(d for d in dirs if d not in SKIP | {".next", "coverage"} and not (r == folder and d in react.BUILT and (r / d / "index.html").is_file()))
+        dirs[:] = sorted(d for d in dirs if d not in SKIP | {".next", "coverage"} and not (r == folder and d in {*react.BUILT, "docs"} and (r / d / "index.html").is_file()))
         out += [(r / f).relative_to(folder).as_posix() for f in files]
     return sorted(out)
 
@@ -142,7 +142,8 @@ def look(browser, base, page):
         p.on("request", lambda q: seen.add(scanner.host(q.url)))
         p.on("pageerror", lambda e: errs.append(str(e).splitlines()[0][:200]))
         p.goto(f"{base}/{quote(page)}", wait_until="load", timeout=30000)
-        p.wait_for_timeout(700)
+        p.wait_for_timeout(300)
+        deep.calm(p)
         d, x, s = scanner.read(p), scanner.read(p, app.EXTRA_JS), scanner.read(p, SEE)
         m, ax, pic = scanner.read(p, deep.MORE), deep.axe(p), deep.print_of(p)
         bare = [f for f in d["forms"] if not re.search(r"privacy|consent|i agree|personal data", f["text"], re.I)]
@@ -196,9 +197,10 @@ def worse(key, old, new):
     fresh = [e for e in new["errors"] if e not in old["errors"]]
     if fresh:
         return "it caused a page error: " + fresh[0]
-    count = lambda ts: collections.Counter(" ".join(ts).split())   # by word, because a new note can split a line in two
+    words = lambda s: re.findall(r"[^\W_]+", s)
+    count = lambda ts: collections.Counter(words(" ".join(ts)))   # by word, because a new note can split a line in two
     lost = count(old["text"]) - count(new["text"])
-    gone = [t for t in old["text"] if lost.keys() & set(t.split())]
+    gone = [t for t in old["text"] if lost.keys() & set(words(t))]
     if gone:
         return f'words went missing from the page: "{gone[0][:60]}"'
     if key in ("weight", "steady") and old["boxes"] != new["boxes"]:
@@ -292,6 +294,15 @@ def settle(new, old):
     return {**new, "moves": old.get("moves"), "text": [t for t in new["text"] if t in had]}
 
 
+def sure(key, old, new, again):
+    """worse(), but a page that only happened to be mid-movement gets a second look before its fix is thrown away."""
+    why = worse(key, old, new)
+    if why and why != "it did not solve the problem":
+        new = again()
+        why = worse(key, old, new)
+    return why, new
+
+
 def improve(browser, site, pages, details, say=print, address=""):
     """Apply each fix to the copy, look again, and undo what does not hold up."""
     srv, base = serve(site)
@@ -327,8 +338,7 @@ def improve(browser, site, pages, details, say=print, address=""):
                     (site / p).write_bytes(body)
                     notes += [(p, t) for t in n]
             for p, before in tried.items():
-                new = look(browser, base, p)
-                why = worse(key, now[p], new)
+                why, new = sure(key, now[p], look(browser, base, p), lambda: look(browser, base, p))
                 if why and key == "steady":   # try again for styles that set only a width
                     enc = load(site / p)[1]
                     text = before.decode(enc)
@@ -358,7 +368,7 @@ def improve(browser, site, pages, details, say=print, address=""):
             if light is None:
                 continue
             f.write_bytes(light)
-            why = next((w for p in where if (w := worse("weight", now[p], look(browser, base, p)))), "")
+            why = next((w for p in where if (w := sure("weight", now[p], look(browser, base, p), lambda: look(browser, base, p))[0])), "")
             if why:
                 f.write_bytes(raw)
                 undone.append((name, why))
@@ -500,17 +510,17 @@ def html_site(q, src, out, pages, details, country, say, address=""):
             tell("look", when=when)
             got = sitecheck(q, base, pages[0], country)
             deep.album(q, base, pages[:SHOWN], out / "shots", when)
-            return got, deep.speed(q, base, pages[0])
+            return got, deep.speed(q, base, pages[0]), deep.visitor(q, base, pages) if when == "before" else []
         finally:
             srv.shutdown()
     say(f"Checking {len(pages)} page(s) as they are now...")
-    old, fast0 = whole(src, "before")
+    old, fast0, seen = whole(src, "before")
     say("Trying each fix on a copy...")
     done, ctx = improve(q, site, pages, details, say, address)
     say("Checking the fixed copy...")
-    new, fast1 = whole(site, "after")
+    new, fast1, _ = whole(site, "after")
     ctx.update(speed=[fast0, fast1], pages=pages)
-    return old, new, done, ctx, []
+    return old, new, done, ctx, seen
 
 
 def tally(looks):

@@ -102,6 +102,20 @@ HIDE = "#pc-box,#pc-open{display:none!important}*,*::before,*::after{animation:n
 SCROLL = "async () => { for (let y = 0; y < Math.min(document.documentElement.scrollHeight, 6000); y += 700) { scrollTo(0, y); await new Promise(r => setTimeout(r, 40)) } scrollTo(0, 0); await Promise.race([Promise.all([...document.images].map(i => i.decode().catch(() => 0))), new Promise(r => setTimeout(r, 2500))]) }"
 
 
+CALM = """async () => { const t0 = performance.now(), end = Math.min(document.documentElement.scrollHeight, 8000), rest = ms => new Promise(r => setTimeout(r, ms));
+  for (let y = 0; y < end; y += 600) { scrollTo(0, y); await rest(50) } scrollTo(0, 0);
+  const busy = () => document.getAnimations().some(a => a.playState === 'running' && a.effect && a.effect.getComputedTiming().endTime !== Infinity);
+  for (let last = null, same = 0; same < 3 && performance.now() - t0 < 6000;) { await rest(200); const now = document.body.innerText; same = now === last && !busy() ? same + 1 : 0; last = now } }"""
+
+
+def calm(page):
+    """Wait until an opening animation or a fade-in has finished, so that every look sees the same page."""
+    try:
+        page.evaluate(CALM)
+    except Exception:
+        pass   # the page moved to another address by itself
+
+
 def print_of(page):
     """A small grey copy of the whole page, without the consent banner, to see if anything moved."""
     from PIL import Image
@@ -177,3 +191,82 @@ def speed(browser, base, page, runs=3):
             ctx.close()
     mid = lambda i: sorted(x[i] for x in got)[len(got) // 2]
     return dict(lcp=round(mid(0), 1), cls=round(mid(1), 3), mb=round(mid(2), 2))
+
+
+# ---- things only a visitor would notice
+
+UNSEEN = """async () => { const dim = e => { let o = 1; for (let x = e; x; x = x.parentElement) o *= +getComputedStyle(x).opacity; return o < .05 };
+  const away = e => { for (let x = e; x && x !== document.body; x = x.parentElement) { const s = getComputedStyle(x); if (s.visibility === 'hidden' || s.pointerEvents === 'none' || /absolute|fixed/.test(s.position) || x.getAttribute('aria-hidden') === 'true' || /^(dialog|tabpanel|menu|tooltip|alert|status)$/.test(x.getAttribute('role') || '')) return true } return false };
+  const out = []; for (const e of document.querySelectorAll('body *')) { if (out.length > 11) break; if (+getComputedStyle(e).opacity >= .05 || e.innerText === undefined || e.innerText.trim().length < 12 || out.some(x => x.contains(e)) || away(e)) continue;
+    const r = e.getBoundingClientRect(); if (r.width > 40 && r.height > 10) out.push(e) }
+  const left = []; for (const e of out) { e.scrollIntoView({block: 'center', behavior: 'instant'}); await new Promise(r => setTimeout(r, 1200)); if (e.isConnected && dim(e)) left.push(e.innerText.replace(/\\s+/g, ' ').trim().slice(0, 60)) }
+  return left }"""
+FILL = """f => { const set = (e, v) => { Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), 'value').set.call(e, v); e.dispatchEvent(new Event('input', {bubbles: true})); e.dispatchEvent(new Event('change', {bubbles: true})) };
+  for (const e of f.elements) { if (e.disabled || e.readOnly) continue; const t = e.type;
+    if (t === 'checkbox' || t === 'radio') { if (e.required && !e.checked) e.click() } else if (e.tagName === 'SELECT') { const o = [...e.options].find(o => o.value && !o.disabled); if (o) set(e, o.value) }
+    else if (e.tagName === 'TEXTAREA') set(e, 'This is only a test message.'); else if (t === 'email') set(e, 'test@example.com'); else if (t === 'tel') set(e, '9876543210'); else if (t === 'number') set(e, e.min || '1'); else if (t === 'date') set(e, '2030-01-15'); else if (t === 'url') set(e, 'https://example.com'); else if (t === 'text') set(e, 'Test') }
+  return f.checkValidity() }"""
+CONTACT = "form:has(textarea, input[type=email], input[type=tel]):not([data-netlify]):not([netlify])"
+
+
+def send(browser, base, page, n):
+    """Fill in one form and press Send with the internet held back. False if the message went nowhere, None if that is unclear."""
+    ctx = browser.new_context(viewport=dict(width=1280, height=800))
+    try:
+        p = ctx.new_page()
+        p.add_init_script("window.open = () => { window.__left = 1; return null }")
+        url = f"{base}/{quote(page)}"
+        p.goto(url, wait_until="load", timeout=30000)
+        calm(p)
+        form, out = p.locator(CONTACT).nth(n), []
+        box = form.element_handle(timeout=2000)
+        button = box.query_selector("button[type=submit], input[type=submit], button:not([type])")
+        if not button or not box.evaluate(FILL):
+            return None
+        path = lambda u: u.split("#")[0].split("?")[0].rstrip("/")
+        here = path(p.url)
+
+        def stop(route):
+            q = route.request
+            same = q.resource_type == "document" and q.method == "GET" and path(q.url) == here   # the page only loads itself again
+            if not same and q.resource_type not in ("image", "font", "stylesheet", "script", "media") or q.resource_type in ("image", "script") and not q.url.startswith(base):
+                out.append(q.url)
+            route.abort()
+        ctx.route("**/*", stop)
+        ctx.set_offline(True)   # twice held: a test must never reach a real inbox
+        cdp = ctx.new_cdp_session(p)
+        cdp.send("Page.enable")
+        cdp.on("Page.frameRequestedNavigation", lambda e: out.append(e["url"]) if re.match(r"(mailto|tel|sms|whatsapp):", e["url"]) else None)
+        button.click(timeout=4000)
+        p.wait_for_timeout(1500)
+        try:
+            out += ["window"] if p.evaluate("window.__left") else []
+        except Exception:
+            pass
+        return bool(out)
+    except Exception:
+        return None
+    finally:
+        ctx.close()
+
+
+def visitor(browser, base, pages):
+    """Problems a visitor would meet that no rule list finds: a form that sends nothing, and text that never appears."""
+    notes = []
+    for page in pages[:5]:
+        ctx, name = browser.new_context(viewport=dict(width=1280, height=800)), "/" + page
+        try:
+            p = ctx.new_page()
+            p.goto(f"{base}/{quote(page)}", wait_until="load", timeout=30000)
+            calm(p)
+            forms, unseen = p.locator(CONTACT).count(), p.evaluate(UNSEEN)
+        except Exception:
+            continue
+        finally:
+            ctx.close()
+        for n in range(min(forms, 3)):
+            if send(browser, base, page, n) is False:
+                notes.append(f"Messages may be getting lost. On {name}, we filled in the contact form and pressed Send, and the page sent nothing to anyone. Connect the form to an email or form service.")
+        if unseen:
+            notes.append(f"Some text on {name} never appears, even after scrolling to it: " + "; ".join(f'"{t}"' for t in unseen[:4]) + (f" and {len(unseen) - 4} more" if len(unseen) > 4 else "") + ".")
+    return list(dict.fromkeys(notes))

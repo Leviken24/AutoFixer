@@ -8,6 +8,7 @@ KNOWN = [(r"e-?mail", "Email"), (r"phone|mobile|whats ?app|\btel\b", "Phone numb
          (r"\bname\b|full.?name", "Name"), (r"message|comment|enquiry|query", "Message"), (r"subject", "Subject"), (r"\bdate\b", "Date"),
          (r"address", "Address"), (r"pin ?code|postcode|\bzip\b", "Postcode"), (r"\bcity\b", "City"), (r"search", "Search")]
 PERSONAL = re.compile(r"e-?mail|phone|mobile|whats ?app|\btel\b|birth|\bdob\b|aadhaa?r|\bpan\b|address|pin ?code|\bname\b|full.?name|first.?name|last.?name|your.?name", re.I)
+EXAMPLE = re.compile(r"^(e\.?g\b|eg[.:]|ex[.:]|for example|such as)|@|^[\d\W]*$", re.I)   # an example is not a name for the box
 NOTICE = re.compile(r"privacy|consent|i agree|personal data", re.I)
 E = lambda s: html.escape(str(s), quote=True)
 
@@ -138,7 +139,15 @@ def labels(text, c):
                 any(a.get(k, "").strip() for k in ("aria-label", "aria-labelledby", "title")) or (a.get("id") and a["id"] in named):
             continue
         hint = re.sub(r"[_\[\]-]+", " ", a.get("name", "") + " " + a.get("id", "") + " " + a.get("type", ""))
-        words = a.get("placeholder", "").strip() or next((w for rx, w in KNOWN if re.search(rx, hint, re.I)), "")
+        beside = next((l for l in m.all("label") if l["end"] is not None and not l["attrs"].get("for") and l["up"] == t["up"] and l["text"].strip()
+                       and re.fullmatch(r"</label\s*>\s*(<br\s*/?>)?\s*", text[l["end"]:t["a"]], re.I)), None)
+        if beside:   # its label is right above it but not joined to it
+            words = clip(beside["text"].strip().rstrip("*: "), 80)
+            out.append(attr(t, "aria-label", words))
+            notes.append(f'"{words}"')
+            continue
+        hold = a.get("placeholder", "").strip()
+        words = (hold if not EXAMPLE.search(hold) else "") or next((w for rx, w in KNOWN if re.search(rx, hint, re.I)), "")
         if words:
             out.append(attr(t, "aria-label", words))
             notes.append(f'"{words}"')
@@ -158,10 +167,10 @@ def alt(text, c):
     return edit(text, out), []
 
 
-LINKS = [(r"wa\.me|whatsapp", "WhatsApp"), (r"instagram\.com", "Instagram"), (r"facebook\.com|fb\.com", "Facebook"), (r"youtube\.com|youtu\.be", "YouTube"), (r"linkedin\.com", "LinkedIn"),
+LINKS = [(r"wa\.me|whatsapp", "WhatsApp"), (r"instagram\.com", "Instagram"), (r"facebook\.com|fb\.com", "Facebook"), (r"youtube\.com|youtu\.be", "YouTube"), (r"linkedin\.com", "LinkedIn"), (r"github\.com", "GitHub"),
          (r"//(www\.)?(x|twitter)\.com", "X (Twitter)"), (r"t\.me/|telegram", "Telegram"), (r"pinterest\.", "Pinterest"), (r"maps\.app|google\.[a-z.]+/maps|goo\.gl/maps", "Find us on Google Maps"),
          (r"^tel:", "Call us"), (r"^mailto:", "Email us"), (r"^(/|\./|(\./|/)?index\.html?)$", "Home")]
-HINTS = [(r"whatsapp", "WhatsApp"), (r"hamburger|menu|nav-?toggle|toggler", "Menu"), (r"close|dismiss", "Close"), (r"search", "Search"), (r"cart|basket", "Cart"), (r"prev", "Previous"), (r"next", "Next"),
+HINTS = [(r"whatsapp", "WhatsApp"), (r"github", "GitHub"), (r"linkedin", "LinkedIn"), (r"instagram", "Instagram"), (r"facebook", "Facebook"), (r"youtube", "YouTube"), (r"telegram", "Telegram"), (r"twitter", "X (Twitter)"), (r"hamburger|menu|nav-?toggle|toggler", "Menu"), (r"close|dismiss", "Close"), (r"search", "Search"), (r"cart|basket", "Cart"), (r"prev", "Previous"), (r"next", "Next"),
          (r"play", "Play"), (r"wish|heart", "Wishlist"), (r"phone|call", "Call us"), (r"mail|envelope", "Email us")]
 
 

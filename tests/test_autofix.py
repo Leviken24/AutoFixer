@@ -53,7 +53,41 @@ assert patches.form(FORM, c)[0] == FORM and c["ask_purpose"]                    
 t = patches.trackers('<script src="https://notgoogle-analytics.com/a.js"></script><script>var a="my-hotjar.com.example"</script>', c)[0]
 assert "text/plain" not in t, t
 assert patches.trackers("<script type=module src=https://www.googletagmanager.com/x></script>", c)[1] == []
+assert 'aria-label="Full Name"' in patches.labels('<div><label>Full Name *</label>\n<input placeholder="e.g. Ravi"></div>', c)[0]   # its own label, not the example
+assert patches.labels('<input placeholder="e.g. Ravi">', c)[1] == [] and patches.labels('<label>A</label>text<input name=zq7>', c)[1] == []
 print("page edits pass")
+
+# ---- what a visitor would notice
+v, inbox = T / "visit", []
+v.mkdir()
+
+
+class Inbox(BaseHTTPRequestHandler):   # a form service that must never hear from a test
+    def do_POST(self):
+        inbox.append(self.path)
+    do_GET = do_OPTIONS = do_POST
+
+
+box_srv = ThreadingHTTPServer(("127.0.0.1", 0), Inbox)
+threading.Thread(target=box_srv.serve_forever, daemon=True).start()
+post = f"http://127.0.0.1:{box_srv.server_port}"
+box = "<input type=email name=q required><button>Send</button></form>"
+off = "event.preventDefault();"
+(v / "index.html").write_text(f"""<!doctype html><title>x</title><p>This paragraph is easy to see.</p><p style="opacity:0">This one never appears at all.</p>
+<p id=late style="opacity:0;transition:opacity .3s">This one fades in on scrolling.</p><script>new IntersectionObserver(e => e[0].isIntersecting && (late.style.opacity = 1)).observe(late)</script>
+<form onsubmit="{off}this.innerHTML='Thanks'">{box}<form onsubmit="{off}fetch('{post}/x',{{method:'POST'}})">{box}<form onsubmit="{off}location.href='mailto:a@b.example'">{box}
+<form onsubmit="{off}window.open('https://wa.me/1')">{box}<form action="{post}/z" method=post>{box}<form>{box}""", "utf-8")
+from playwright.sync_api import sync_playwright
+with sync_playwright() as q:
+    b = app.launch(q)
+    srv, base = autofix.serve(v)
+    got = [autofix.deep.send(b, base, "index.html", n) for n in range(6)]
+    assert got == [False, True, True, True, True, False] and not inbox, (got, inbox)
+    seen = autofix.deep.visitor(b, base, ["index.html"])
+    assert len(seen) == 2 and "getting lost" in seen[0] and "never appears at all" in seen[1] and "fades" not in seen[1], seen
+    srv.shutdown()
+    b.close()
+print("visitor checks pass")
 
 # ---- the whole run
 src = T / "shop"

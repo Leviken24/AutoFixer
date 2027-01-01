@@ -282,6 +282,7 @@ def _site(af, pr, q, src, out, details, country, say):
 
     def look_all():
         return {p: af.look(q, pr.base, p) for p in pages}
+    todo += af.deep.visitor(q, pr.base, pages)
     now = af.first_look(q, pr.base, pages)
     state = dict(now=now)
     start, skip = now, set(details.get("skip", []))
@@ -301,6 +302,9 @@ def _site(af, pr, q, src, out, details, country, say):
             pr.build()
             new = look_all()
             why = next((w for p in pages if (w := worse_page(key, before[p], new[p]))), "")
+            if why:   # a page may only have been mid-movement, so look once more
+                new = look_all()
+                why = next((w for p in pages if (w := worse_page(key, before[p], new[p]))), "")
             if not why and key != "weight" and total(new, key) >= total(before, key):
                 why = "it did not solve the problem"
             if not why and key == "mobile" and any(af.phone_width(q, pr.base, p) > 400 for p in pages):

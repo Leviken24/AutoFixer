@@ -77,7 +77,14 @@ for (const { file, text } of files) {
       const a = attrs(n), type = (lit(a.type) || "").toLowerCase();
       if (["hidden", "submit", "button", "image", "reset"].includes(type) || a["aria-label"] || a["aria-labelledby"] || a.title || (a.id && (lit(a.id) === undefined || named.has(lit(a.id)))) || up.some((u) => u.type === "JSXElement" && /label/i.test(tag(u)))) return;
       const src = hints(n, text);
-      let words = a.placeholder?.value && lit(a.placeholder) !== "" ? text.slice(a.placeholder.value.start, a.placeholder.value.end) : "";
+      if (type === "file" && (a.hidden || /(^|\s)hidden(\s|$)/.test(lit(a.className) || ""))) return;   // opened by a button that has its own words
+      const near = up.at(-1)?.children ?? [], above = near.slice(0, near.indexOf(n)).filter((c) => !(c.type === "JSXText" && !c.value.trim())).at(-1);
+      if (above?.type === "JSXElement" && tag(above) === "label" && !attrs(above).htmlFor && above.children.every((c) => c.type === "JSXText")) {   // its label is right above it but not joined to it
+        const said = above.children.map((c) => c.value).join(" ").replace(/\s+/g, " ").trim().replace(/[*: ]+$/, "");
+        if (said) { es.push([n.openingElement.name.end, n.openingElement.name.end, ` aria-label=${J(said).includes("\\") ? say(said) : J(said)}`]); out.notes.push([file, J(said)]); return; }
+      }
+      const example = /^(e\.?g\b|eg[.:]|ex[.:]|for example|such as)|@|^[\d\W]*$/i.test(lit(a.placeholder) ?? "x");
+      let words = a.placeholder?.value && !example ? text.slice(a.placeholder.value.start, a.placeholder.value.end) : "";
       if (!words) { const w = known.find(([rx]) => rx.test(src)); words = w ? J(w[1]) : ""; }
       if (words) { es.push([n.openingElement.name.end, n.openingElement.name.end, ` aria-label=${words}`]); out.notes.push([file, words]); }
       else out.manual.push(`Add a label to the form box in ${line(n)}.`);
@@ -107,7 +114,7 @@ for (const { file, text } of files) {
       if (x.type === "JSXElement") { const b = attrs(x); hint.push(tag(x), lit(b.className)); if (b.alt || b["aria-label"] || spread(x) || b.children) words = true; }
     }));
     if (words) return;
-    const href = lit(a.href ?? a.to) ?? "", h = hint.filter(Boolean).join(" ");
+    const href = lit(a.href ?? a.to) ?? "", ref = (a.href ?? a.to)?.value?.expression, h = [...hint, ref?.type === "MemberExpression" && ref.property.name].filter(Boolean).join(" ");
     const name = ctx.links.find(([rx]) => href && new RegExp(rx, "i").test(href))?.[1] ?? ctx.hints.find(([rx]) => new RegExp(rx, "i").test(h))?.[1];
     if (name) { es.push([n.openingElement.name.end, n.openingElement.name.end, ` aria-label=${J(name)}`]); out.notes.push([file, `"${name}"`]); }
     else out.manual.push(`Give a name to the icon-only ${tag(n) === "button" ? "button" : "link"} in ${line(n)}.`);

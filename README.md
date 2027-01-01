@@ -70,6 +70,11 @@ You may delete `work` at any time. Keeping it makes the next run faster.
 | No language set | Adds English or Hindi when the words make it clear, or the one in `details.json` |
 | No preview when shared | Adds the title, description and, with a live address, a picture |
 
+It also uses each page like a visitor and reports two things that it cannot fix by itself:
+
+- a contact form that sends nothing when Send is pressed. The test holds back the internet, so no real message goes out
+- text that never appears, even after scrolling to it
+
 ## How each fix is tested
 
 A change stays only if all of this is true:
@@ -95,5 +100,7 @@ The report also measures the homepage on an emulated slow phone, and counts acce
 - A report is a technical check, not legal advice or a certificate.
 
 Run the tests with `python tests/test_autofix.py`, `python tests/test_studio.py` and `python tests/test_react.py`. The last one downloads real packages and builds four small websites.
+
+The `docs` folder is Auto-Fixer's own website. To put it online for free, open the repository's Settings, then Pages, and choose the `main` branch and the `/docs` folder. Its fonts, Spectral and Inter, are under the SIL Open Font License.
 
 `vendor/axe.min.js` is axe-core by Deque Systems, unchanged, under the Mozilla Public License 2.0. Its licence files are beside it.
